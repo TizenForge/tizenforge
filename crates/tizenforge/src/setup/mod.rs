@@ -611,7 +611,7 @@ fn port_open(host: &str, port: u16) -> Result<()> {
     }
 }
 
-fn check_link(address: &str, session: &Session) -> Result<()> {
+pub(crate) fn check_link(address: &str, session: &Session) -> Result<()> {
     match tv::probe(address, || session.reachable(10)) {
         tv::Link::Ready => Ok(()),
         link => Err(Error::message(tv::advice(link, address, tv::pc_address(address).as_deref()))),
@@ -623,7 +623,7 @@ fn connect(mut address: String, options: &Options) -> Result<String> {
     println!("Connecting to the TV at {address}.");
     let mut before = None;
     loop {
-        let session = Session::new(address.clone());
+        let session = Session::with_root(address.clone());
         let link = tv::probe(&address, || session.reachable(10));
         if link == tv::Link::Ready {
             println!("The TV accepts this PC.");
@@ -896,7 +896,8 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
     let address = connect(address, options)?;
     crate::config::save_host(&address)?;
-    let session = Session::new(address.clone());
+    println!("Setup needs root on the TV. The root access is temporary, and a restart of the TV ends it.");
+    let session = Session::with_root(address.clone());
     let record = Record::load(&address)?.unwrap_or_default();
     let mut run = Run { host: &session, address, options, record, keys: Vec::new() };
     for step in [Step::Info, Step::Root] {
@@ -981,7 +982,7 @@ fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
 
 /// `tizenforge setup --remove`: reverts the changes of setup and sets Samsung Home.
 pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i32> {
-    let session = Session::new(address.clone());
+    let session = Session::with_root(address.clone());
     let record = Record::load(&address)?.unwrap_or_default();
     let open = record.open_changes();
     let extra: Vec<&Package> = if all { manifest().packages.iter().rev().collect() } else { Vec::new() };

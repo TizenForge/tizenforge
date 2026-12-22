@@ -1,4 +1,5 @@
 use crate::error::{Error, Result, tail_chars};
+use crate::hint::again;
 use crate::paths::{APPS_RW, PARSER_DB};
 use crate::session::{Host, READ_HOME_APP, quote as q};
 use regex::Regex;
@@ -309,15 +310,25 @@ pub fn install(host: &dyn Host, path: &Path, sign_dir: Option<&str>) -> Result<S
 /// not know some packages, for example the apps that TizenForge System installed and TizenForge Firewall.
 pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
     validate_package_id(package)?;
-    if package == FIREWALL && host.has_root()? {
+    let root = host.has_root()?;
+    if package == FIREWALL {
+        if !root {
+            return Err(Error::message(format!(
+                "TizenForge Firewall can keep WiFi off at the start of the TV, and only root can undo this:\n  {}",
+                again(&["--root"])
+            )));
+        }
         host.run(&release_wifi_script(), 30, false)?;
     }
     let error = match was_uninstall(host, package) {
         Ok(out) => return Ok(out),
         Err(error) => error,
     };
-    if !host.has_root()? || !pkgmgr_has(host, package)? {
+    if !pkgmgr_has(host, package)? {
         return Err(error);
+    }
+    if !root {
+        return Err(Error::message(format!("{error}\nTizenForge can remove this package with root:\n  {}", again(&["--root"]))));
     }
     let out = host.run(&format!("/usr/bin/pkgcmd -u -n {} < /dev/null 2>&1", q(package)), 330, false)?;
     if pkgmgr_has(host, package)? {
@@ -345,7 +356,7 @@ pub(crate) fn release_wifi_script() -> String {
 
 fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
     let sql = format!("select 1 from package_info where package={}", sql_literal(package));
-    let out = host.run(&format!("sqlite3 {PARSER_DB} {}", q(&sql)), 30, false)?;
+    let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
     Ok(out.trim() == "1")
 }
 

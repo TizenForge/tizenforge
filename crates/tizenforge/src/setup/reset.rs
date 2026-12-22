@@ -119,8 +119,9 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
 }
 
 pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i32> {
-    let session = Session::new(address.clone());
+    let session = Session::with_root(address.clone());
     check_link(&address, &session)?;
+    println!("The reset needs root on the TV. The root access is temporary, and tizenforge ends it after the reset.");
     if !session.has_root()? {
         return Err(Error::message("tizenforge cannot get root on this TV, so it cannot reset it"));
     }

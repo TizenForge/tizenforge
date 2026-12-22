@@ -1,6 +1,7 @@
 use crate::apk;
 use crate::app;
 use crate::error::{Error, Result};
+use crate::hint::again;
 use crate::home::{add_choice, choose, home_control};
 use crate::install;
 use crate::logs;
@@ -23,9 +24,17 @@ pub struct Args {
     pub command: Commands,
 }
 
+/// The commands without this flag use only SDB, and they never start a root session.
+#[derive(clap::Args, Debug)]
+pub struct Root {
+    /// Permit root on the TV. The root access is temporary, and a restart of the TV ends it
+    #[arg(long)]
+    pub root: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    /// Set up TizenForge on a TV with Developer Mode, step by step, or remove it with --remove
+    /// [root] Set up TizenForge on a TV with Developer Mode, step by step, or remove it with --remove
     Setup {
         /// The IP address of the TV. tizenforge saves it for the other commands
         address: Option<String>,
@@ -60,7 +69,7 @@ pub enum Commands {
         #[arg(long, value_name = "FOLDER")]
         packages: Option<String>,
     },
-    /// Remove every TizenForge change from the TV and make Samsung Home the Home app, also without a setup record
+    /// [root] Remove every TizenForge change from the TV and make Samsung Home the Home app, also without a setup record
     Reset {
         /// The IP address of the TV (default: the saved address)
         address: Option<String>,
@@ -74,14 +83,18 @@ pub enum Commands {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Write a file for a bug report, without the addresses and other personal values
+    /// [SDB] Write a file for a bug report, without the addresses and other personal values. --root adds the logs
     Report {
+        #[command(flatten)]
+        root: Root,
         /// The output file (default tizenforge-report-<time>.md)
         #[arg(long)]
         out: Option<String>,
     },
-    /// Install a .wgt, .tpk or .apk file. The PC makes the Tizen package of an .apk and signs packages if needed
+    /// [SDB] Install a .wgt, .tpk or .apk file. The PC makes the Tizen package of an .apk and signs packages if needed
     Install {
+        #[command(flatten)]
+        root: Root,
         /// A .wgt, .tpk or .apk file
         wgt: String,
         /// The split APKs of an .apk, for an app from a store that sends split APKs
@@ -96,10 +109,16 @@ pub enum Commands {
         #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL)]
         atl: String,
     },
-    /// Uninstall a package without a backup. With root, it also removes the Android apps of TizenForge System
-    Uninstall { package: String },
-    /// Build, install and start an app, then print its log, its exit code and its screenshots
+    /// [SDB] Uninstall a package without a backup. Some packages need --root
+    Uninstall {
+        package: String,
+        #[command(flatten)]
+        root: Root,
+    },
+    /// [SDB] Build, install and start an app. --root adds its log, its exit code, its screenshots and the keys
     Run {
+        #[command(flatten)]
+        root: Root,
         /// A flake reference, a .tpk or .apk file, or with --installed a package ID
         target: String,
         /// Use the installed package, without a build and an install
@@ -133,8 +152,10 @@ pub enum Commands {
         #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL)]
         atl: String,
     },
-    /// Print the log files of an installed app, the kernel log or the platform log
+    /// [root] Print the log files of an installed app, the kernel log or the platform log
     Log {
+        #[command(flatten)]
+        root: Root,
         /// The package ID of an installed app, or with --dlog the arguments of dlogutil after --
         #[arg(value_name = "APP | DLOGUTIL ARGUMENTS")]
         args: Vec<String>,
@@ -151,34 +172,44 @@ pub enum Commands {
         #[arg(long, default_value_t = 100)]
         lines: usize,
     },
-    /// Press remote keys for the app that has the focus
+    /// [root] Press remote keys for the app that has the focus
     Key {
+        #[command(flatten)]
+        root: Root,
         /// Comma list of remote keys, pauses in seconds, and screenshot
         keys: String,
         /// The folder for the screenshots (default ~/.cache/tizenforge/key)
         #[arg(long)]
         out: Option<String>,
     },
-    /// Take a screenshot of the TV screen without a change to the running apps
+    /// [root] Take a screenshot of the TV screen without a change to the running apps
     Screenshot {
+        #[command(flatten)]
+        root: Root,
         /// The PNG file (default ~/.cache/tizenforge/screenshots/<time>.png)
         file: Option<String>,
         /// The package ID of a running native app. The app writes its own frame, which also works for a GL window
         #[arg(long)]
         app: Option<String>,
     },
-    /// Run a root shell command on the TV
+    /// [root] Run a shell command on the TV
     Exec {
+        #[command(flatten)]
+        root: Root,
         /// The shell command
         script: String,
     },
-    /// Copy local files to a folder on the TV
+    /// [root] Copy local files to a folder on the TV
     Push {
+        #[command(flatten)]
+        root: Root,
         #[arg(required = true, num_args = 2.., value_name = "FILES... FOLDER")]
         args: Vec<String>,
     },
-    /// Copy a file from the TV
+    /// [root] Copy a file from the TV
     Pull {
+        #[command(flatten)]
+        root: Root,
         /// The path of the file on the TV
         remote: String,
         /// The local path for the copy
@@ -194,8 +225,10 @@ pub enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
     },
-    /// Show or change the Home app
+    /// [SDB] Show or change the Home app. A change of the app that Startup opens needs --root
     Home {
+        #[command(flatten)]
+        root: Root,
         #[arg(value_parser = ["get", "set"])]
         action: String,
         /// An app ID for set
@@ -204,16 +237,20 @@ pub enum Commands {
         #[arg(long)]
         tv: bool,
     },
-    /// Read or write vconf keys on the TV
+    /// [root] Read or write vconf keys on the TV
     Vconf {
+        #[command(flatten)]
+        root: Root,
         #[arg(value_parser = ["get", "set"])]
         action: String,
         /// Keys for get; a type and key-value pairs for set
         #[arg(required = true, num_args = 1.., value_name = "ARGUMENTS")]
         args: Vec<String>,
     },
-    /// Turn the TV on or off, or reboot it
+    /// Turn the TV on [SDB] or off [root], or reboot it [root]
     Power {
+        #[command(flatten)]
+        root: Root,
         #[arg(value_parser = ["on", "off", "reboot"])]
         action: String,
         /// The MAC address for on
@@ -234,8 +271,7 @@ pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
 pub fn require_host() -> Result<String> {
     match std::env::var("TV_HOST") {
         Ok(host) if !host.trim().is_empty() => Ok(host),
-        _ => crate::config::saved_host()
-            .ok_or_else(|| Error::message("set TV_HOST to the address of your TV, or run tizenforge setup <address>")),
+        _ => crate::config::saved_host().ok_or_else(|| Error::message("set TV_HOST to the IP address of your TV")),
     }
 }
 
@@ -249,13 +285,45 @@ pub fn dispatch(args: Args) -> Result<i32> {
     dispatch_unlocked(args)
 }
 
+/// Opens the client of a command. `needed` is true for a command that does nothing without root.
+fn open(root: Root, needed: bool) -> Result<Session> {
+    if needed && !root.root {
+        return Err(Error::message(format!("this command needs root on the TV:\n  {}", again(&["--root"]))));
+    }
+    let host = tv_host()?;
+    if !root.root {
+        return Ok(Session::new(host));
+    }
+    let session = Session::with_root(host);
+    if !needed && !session.has_root()? {
+        return Err(Error::message("tizenforge cannot get root on this TV"));
+    }
+    Ok(session)
+}
+
+/// The address of the TV. On a PC that has none, this asks for it, checks the connection and saves it.
+fn tv_host() -> Result<String> {
+    let missing = match require_host() {
+        Ok(host) => return Ok(host),
+        Err(error) => error,
+    };
+    if !crate::setup::ui::interactive() {
+        return Err(missing);
+    }
+    let host = crate::setup::resolve_host(None)?;
+    crate::setup::check_link(&host, &Session::new(host.clone()))?;
+    crate::config::save_host(&host)?;
+    Ok(host)
+}
+
 /// The question of a command, or `None` without a terminal.
 fn confirm() -> Option<crate::install::Confirm> {
     crate::setup::ui::interactive().then_some(|question| crate::setup::ui::yes_no(question, false))
 }
 
 fn dispatch_unlocked(args: Args) -> Result<i32> {
-    let session = || -> Result<Session> { Ok(Session::new(require_host()?)) };
+    let session = |root: Root| open(root, false);
+    let rooted = |root: Root| open(root, true);
     match args.command {
         Commands::Setup { address, dry_run, remove, all, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
             let address = crate::setup::resolve_host(address)?;
@@ -282,8 +350,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let address = crate::setup::resolve_host(address)?;
             crate::setup::reset(address, dry_run, yes, apps)
         }
-        Commands::Report { out } => {
-            let path = crate::report::report(require_host().ok(), out.map(Into::into))?;
+        Commands::Report { out, root } => {
+            let path = crate::report::report(require_host().ok(), out.map(Into::into), root.root)?;
             crate::report::print_done(&path);
             Ok(0)
         }
@@ -296,15 +364,15 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let command: Vec<OsString> = command.into_iter().map(OsString::from).collect();
             lock::run_locked(&command)
         }
-        Commands::Exec { script } => {
-            let session = session()?;
+        Commands::Exec { script, root } => {
+            let session = rooted(root)?;
             let output = session.run_output(&script, 300)?;
             std::io::stdout().write_all(&output.stdout)?;
             std::io::stderr().write_all(&output.stderr)?;
             Ok(output.code)
         }
-        Commands::Push { args } => {
-            let session = session()?;
+        Commands::Push { args, root } => {
+            let session = rooted(root)?;
             let folder = args[args.len() - 1].clone();
             let mut names = Vec::new();
             for local in &args[..args.len() - 1] {
@@ -320,14 +388,14 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&names)?;
             Ok(0)
         }
-        Commands::Pull { remote, local } => {
-            let session = session()?;
+        Commands::Pull { remote, local, root } => {
+            let session = rooted(root)?;
             let digest = session.pull(&remote, &local)?;
             print_json(&digest)?;
             Ok(0)
         }
-        Commands::Power { action, mac } => {
-            let session = session()?;
+        Commands::Power { action, mac, root } => {
+            let session = if action == "on" { Session::new(require_host()?) } else { rooted(root)? };
             let value = match action.as_str() {
                 "on" => {
                     serde_json::to_value(power::wake(&session, mac.as_deref(), 120)?).map_err(|error| Error::message(error.to_string()))?
@@ -339,8 +407,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&value)?;
             Ok(0)
         }
-        Commands::Home { action, target, tv } => {
-            let session = session()?;
+        Commands::Home { action, target, tv, root } => {
+            let session = session(root)?;
             let arguments: Vec<String> = match (action.as_str(), target) {
                 ("get", None) => vec!["get".to_string()],
                 ("get", Some(_)) => return Err(Error::message("home get takes no target")),
@@ -367,8 +435,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&result)?;
             Ok(0)
         }
-        Commands::Vconf { action, args } => {
-            let session = session()?;
+        Commands::Vconf { action, args, root } => {
+            let session = rooted(root)?;
             let result = match action.as_str() {
                 "get" => vconf::get(&session, &args)?,
                 "set" => {
@@ -380,8 +448,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&result)?;
             Ok(0)
         }
-        Commands::Install { wgt, splits, build, sign_dir, atl } => {
-            let session = session()?;
+        Commands::Install { wgt, splits, build, sign_dir, atl, root } => {
+            let session = session(root)?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
                 return Err(Error::message("split APKs need an .apk without --build"));
@@ -396,8 +464,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
-        Commands::Log { args, kernel, dlog, follow, lines } => {
-            let session = session()?;
+        Commands::Log { args, kernel, dlog, follow, lines, root } => {
+            let session = rooted(root)?;
             if dlog {
                 logs::dlog(&session, &args, lines)?;
             } else if kernel {
@@ -413,14 +481,14 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
-        Commands::Key { keys, out } => {
-            let session = session()?;
+        Commands::Key { keys, out, root } => {
+            let session = rooted(root)?;
             let out = out.map(std::path::PathBuf::from).unwrap_or_else(|| crate::paths::cache_dir().join("key"));
             print_json(&app::press_keys(&session, &keys, &out)?)?;
             Ok(0)
         }
-        Commands::Screenshot { file, app } => {
-            let session = session()?;
+        Commands::Screenshot { file, app, root } => {
+            let session = rooted(root)?;
             let file = file.map(std::path::PathBuf::from).unwrap_or_else(|| {
                 let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0);
                 crate::paths::cache_dir().join("screenshots").join(format!("{time}.png"))
@@ -429,14 +497,14 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&json!({ "screenshot": path }))?;
             Ok(0)
         }
-        Commands::Uninstall { package } => {
-            let session = session()?;
+        Commands::Uninstall { package, root } => {
+            let session = session(root)?;
             let result = install::uninstall(&session, &package)?;
             print_json(&result)?;
             Ok(0)
         }
-        Commands::Run { target, installed, build, dev, seconds, keys, keep, out, nix_args, sign_dir, atl } => {
-            let session = session()?;
+        Commands::Run { target, installed, build, dev, seconds, keys, keep, out, nix_args, sign_dir, atl, root } => {
+            let session = session(root)?;
             let out = out.unwrap_or_else(|| crate::paths::cache_dir().join("run").to_string_lossy().into_owned());
             let result =
                 app::run_app(&session, &target, sign_dir.as_deref(), (installed, build, dev), seconds, &keys, keep, &out, &nix_args, &atl)?;
@@ -470,9 +538,19 @@ mod tests {
         assert!(!needs_lock(&command(&["tizenforge", "log", "org.example.one", "--follow"])));
         assert!(matches!(
             command(&["tizenforge", "vconf", "get", "db/a", "db/b"]),
-            Commands::Vconf { action, args }
+            Commands::Vconf { action, args, .. }
                 if action == "get" && args.len() == 2 && args[0] == "db/a" && args[1] == "db/b"
         ));
+    }
+
+    #[test]
+    fn a_command_that_needs_root_stops_without_the_flag() {
+        let error = open(Root { root: false }, true).unwrap_err().to_string();
+        assert!(error.contains("needs root") && error.contains("--root"), "{error}");
+        let session = Session::new("192.0.2.1");
+        assert!(!session.has_root().unwrap());
+        assert!(session.run("true", 5, false).unwrap_err().to_string().contains("--root"));
+        assert!(session.pull_file("/x", 5, true, 5).unwrap_err().to_string().contains("--root"));
     }
 
     #[test]
@@ -491,7 +569,7 @@ mod tests {
         let command = |args: &[&str]| Args::try_parse_from(args).map(|args| args.command);
         assert!(matches!(
             command(&["tizenforge", "log", "org.example.one", "--follow", "--lines", "20"]).unwrap(),
-            Commands::Log { args, kernel: false, dlog: false, follow: true, lines: 20 } if args == ["org.example.one"]
+            Commands::Log { args, kernel: false, dlog: false, follow: true, lines: 20, .. } if args == ["org.example.one"]
         ));
         assert!(matches!(
             command(&["tizenforge", "log", "--kernel"]).unwrap(),

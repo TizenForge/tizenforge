@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::hint::again;
 use crate::paths::SDK_TMP;
 use crate::session::{Host, payload, quote as q};
 use rand_core::{OsRng, RngCore};
@@ -97,8 +98,7 @@ pub fn add_choice(host: &dyn Host, mut state: Value) -> Result<Value> {
         return Ok(state);
     };
     let file = format!("{APPS}/{}/data/{CHOICE}", system_of(&startup));
-    // Without a root session, the choice stays unknown.
-    let chosen = host.run(&format!("cat {} 2>/dev/null; true", q(&file)), 30, false).map(|text| text.trim().to_string());
+    let chosen = host.read(&format!("cat {} 2>/dev/null; true", q(&file))).map(|text| text.trim().to_string());
     state["chosen"] = match chosen {
         Ok(chosen) if !chosen.is_empty() => Value::String(chosen),
         _ => Value::Null,
@@ -111,6 +111,12 @@ pub fn choose(host: &dyn Host, state: &Value, target: &str) -> Result<Option<Val
     let Some(startup) = startup_of(state) else {
         return Ok(None);
     };
+    if !host.has_root()? {
+        return Err(Error::message(format!(
+            "Startup is the Home app of the TV. A change of the app that it opens needs root:\n  {}\nWith --tv, the app replaces Startup, and this needs no root.",
+            again(&["--root"])
+        )));
+    }
     let package = system_of(&startup);
     let dir = format!("{APPS}/{package}/data");
     let script = format!(
@@ -218,7 +224,8 @@ mod tests {
         assert_eq!(add_choice(&host, state.clone()).unwrap(), state);
         assert!(choose(&host, &state, "org.example.other").unwrap().is_none());
         let state = serde_json::json!({"home": "org.example.system.startup"});
-        assert_eq!(add_choice(&host, state).unwrap()["chosen"], Value::Null);
+        assert_eq!(add_choice(&host, state.clone()).unwrap()["chosen"], Value::Null);
+        assert!(choose(&host, &state, "org.example.other").unwrap_err().to_string().contains("needs root"));
     }
 
     #[test]

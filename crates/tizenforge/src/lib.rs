@@ -4,6 +4,7 @@ pub mod app;
 pub mod cli;
 pub mod config;
 pub mod error;
+pub mod hint;
 pub mod home;
 pub mod install;
 pub mod logs;

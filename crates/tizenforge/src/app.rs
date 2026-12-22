@@ -1,4 +1,5 @@
 use crate::error::{Error, Result, tail_chars};
+use crate::hint::again;
 use crate::install::{install_package, validate_app_id, validate_package_id};
 use crate::logs::{self, LogKind};
 use crate::paths::{APPS_RW, KEY_NODE, PARSER_DB};
@@ -21,7 +22,8 @@ pub const LONGEST_RUN: i32 = 240;
 const LOG_LINES: usize = 2000;
 const MANIFEST: &str = "tizen-manifest.xml";
 
-pub const NO_ROOT: &str = "tizenforge has no root on this TV, so it cannot read the log, take screenshots, send keys or stop the app";
+pub const NO_ROOT: &str =
+    "tizenforge only started the app. It gives the log, the exit code and the screenshots, and stops the app, only with --root";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
@@ -104,7 +106,7 @@ pub fn installed_app(host: &dyn Host, package: &str) -> Result<App> {
         "select app_id, app_component, app_type from package_app_info where package={} order by rowid",
         crate::install::sql_literal(package)
     );
-    let text = host.run(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)), 30, true)?;
+    let text = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
     parse_apps(package, &text)
 }
 
@@ -476,7 +478,7 @@ pub fn screenshot(host: &dyn Host, app: &App, local: &Path) -> Result<Option<Str
 /// Takes a screenshot without a start, a stop or a focus change. With a package ID, a native app writes its own frame.
 pub fn take_screenshot(host: &dyn Host, package: Option<&str>, local: &Path) -> Result<String> {
     if !host.has_root()? {
-        return Err(Error::message(format!("screenshot needs root: {NO_ROOT}")));
+        return Err(Error::message("a screenshot needs root"));
     }
     if let Some(parent) = local.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
@@ -507,7 +509,7 @@ pub fn press_keys(host: &dyn Host, text: &str, out: &Path) -> Result<KeyResult> 
         return Err(Error::message("key needs at least one key"));
     }
     if !host.has_root()? {
-        return Err(Error::message(format!("key needs root: {NO_ROOT}")));
+        return Err(Error::message("the keys need root"));
     }
     let mut result = KeyResult { keys: 0, screenshots: Vec::new() };
     let mut script: Vec<String> = Vec::new();
@@ -629,15 +631,11 @@ pub fn run_app(
     let steps = parse_steps(keys)?;
     let root = host.has_root()?;
     if !root && !steps.is_empty() {
-        return Err(Error::message(format!("--keys needs root: {NO_ROOT}")));
+        return Err(Error::message(format!("--keys needs root:\n  {}", again(&["--root"]))));
     }
     let app = if installed {
         validate_package_id(target)?;
-        if root {
-            installed_app(host, target)?
-        } else {
-            App { package: target.to_string(), app_id: target.to_string(), service: false, web: false }
-        }
+        installed_app(host, target)?
     } else if crate::apk::is_apk(Path::new(target))? && !nix_build {
         let package = crate::apk::install_apk(host, &[target.into()], sign_dir, None)?.package;
         App { app_id: package.clone(), package, service: false, web: false }
@@ -1025,8 +1023,8 @@ mod tests {
             Ok(())
         }
 
-        fn run_sdk_output(&self, _command: &str, _timeout: u64) -> Result<crate::session::SdkOutput> {
-            Ok(crate::session::SdkOutput { output: String::new(), code: 0 })
+        fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<crate::session::SdkOutput> {
+            Ok(crate::session::SdkOutput { output: self.run(command, timeout, false)?, code: 0 })
         }
 
         fn reachable(&self, _timeout: u64) -> bool {
@@ -1077,7 +1075,7 @@ mod tests {
         let mut host = MockHost::new();
         host.root = false;
         let result = run_case(&host, "org.example.one", 0.0, "", false).unwrap();
-        assert_eq!(host.service_calls.borrow().as_slice(), &[("appcmd:runapp:org.example.one".to_string(), 60)]);
+        assert_eq!(host.service_calls.borrow().as_slice(), &[("appcmd:runapp:org.example.one.main".to_string(), 60)]);
         assert!(!host.scripts.borrow().iter().any(|script| script.contains("app_launcher -t")));
         assert!(!result.root);
         assert_eq!(result.exit_code, None);
@@ -1191,7 +1189,7 @@ mod tests {
         assert!(press_keys(&host, "", dir.path()).unwrap_err().to_string().contains("at least one key"));
         assert!(press_keys(&host, "jump", dir.path()).unwrap_err().to_string().contains("unknown key"));
         host.root = false;
-        assert!(press_keys(&host, "up", dir.path()).unwrap_err().to_string().contains("needs root"));
+        assert!(press_keys(&host, "up", dir.path()).unwrap_err().to_string().contains("need root"));
         assert!(host.scripts.borrow().is_empty());
     }
 

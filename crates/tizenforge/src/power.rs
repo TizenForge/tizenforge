@@ -1,6 +1,6 @@
 use crate::error::{Error, Result, tail_chars};
 use crate::paths;
-use crate::session::{READ_HOME_APP, Session, sdb::SDB_PORT};
+use crate::session::{Host, READ_HOME_APP, Session, sdb::SDB_PORT};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -177,7 +177,7 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
     let start = Instant::now();
     if session.reachable(5) {
         let _ = learn_mac(host);
-        let query = || session.run("vconftool get memory/pm/state", 30, false);
+        let query = || session.read("vconftool get memory/pm/state");
         if !needs_wake(query, || session.reachable(5), std::thread::sleep)? {
             return Ok(WakeResult { woke: false, seconds: 0 });
         }

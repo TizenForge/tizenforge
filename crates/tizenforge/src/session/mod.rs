@@ -22,10 +22,13 @@ pub const READ_HOME_APP: &str = "h=$(vconftool get db/appfw/home_appid | sed -n 
 /// Transfer chunk size in bytes.
 pub const CHUNK: usize = 30 * 1024 * 1024;
 
+const NEEDS_ROOT: &str = "this operation needs root; run the command again with --root";
+
 /// Client for the TV session on one TV address.
 #[derive(Clone, Debug)]
 pub struct Session {
     host: String,
+    root: bool,
 }
 
 /// Output of one command in the TV session.
@@ -51,9 +54,18 @@ pub struct SdkOutput {
 }
 
 impl Session {
-    /// Creates a session client for a TV address.
+    /// Creates a client that uses only SDB. It refuses each operation that needs root and never starts the root session.
     pub fn new(host: impl Into<String>) -> Session {
-        Session { host: host.into() }
+        Session { host: host.into(), root: false }
+    }
+
+    /// Creates a client that can also use the root session.
+    pub fn with_root(host: impl Into<String>) -> Session {
+        Session { host: host.into(), root: true }
+    }
+
+    fn need_root(&self) -> Result<()> {
+        if self.root { Ok(()) } else { Err(Error::message(NEEDS_ROOT)) }
     }
 
     /// Returns the TV address.
@@ -79,6 +91,7 @@ impl Session {
 
     /// Runs a command in the TV session and returns its captured output. The timeout is at most 300 s.
     pub fn execute(&self, command: &str, timeout: u64, auto_start: bool, idle: u64) -> Result<ExecOutput> {
+        self.need_root()?;
         // Something on the TV can remove the staging folder that the session starts in. Then each child shell writes a
         // getcwd error, and commands that capture 2>&1 get that text in their output.
         let command = format!("pwd -P > /dev/null 2>&1 || cd /\n{command}");
@@ -88,10 +101,11 @@ impl Session {
 
     /// Reads one TV file through the session. The timeout is in seconds.
     pub fn pull_file(&self, remote_path: &str, timeout: u64, auto_start: bool, idle: u64) -> Result<Vec<u8>> {
+        self.need_root()?;
         root::pull_file(&self.host, remote_path, timeout, auto_start, idle)
     }
 
-    /// Writes one file to the TV through the session with a 120 s timeout.
+    /// Writes one file to the TV over SDB as the SDK user, with a 120 s timeout.
     pub fn push_file(&self, data: &[u8], remote_path: &str, mode: u32) -> Result<()> {
         root::push_file(&self.host, data, remote_path, mode, 120)
     }
@@ -209,6 +223,9 @@ impl Session {
 
     /// Returns whether a command can run in the TV session.
     pub fn has_root(&self) -> Result<bool> {
+        if !self.root {
+            return Ok(false);
+        }
         match self.run("true", 60, false) {
             Ok(_) => Ok(true),
             Err(error @ (Error::Link(_) | Error::Io(_))) => Err(error),

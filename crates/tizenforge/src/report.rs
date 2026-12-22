@@ -2,7 +2,7 @@
 
 use crate::error::Result;
 use crate::paths::{APPS_RW, INSTALLER_LOG, PARSER_DB};
-use crate::session::{Session, quote as q};
+use crate::session::{Host, Session, quote as q};
 use crate::setup::{manifest::manifest, record, tv};
 use regex::Regex;
 use std::fmt::Write as _;
@@ -108,9 +108,9 @@ fn log_script() -> String {
 }
 
 /// Writes the report and returns its path.
-pub fn report(host: Option<String>, out: Option<PathBuf>) -> Result<PathBuf> {
+pub fn report(host: Option<String>, out: Option<PathBuf>, root: bool) -> Result<PathBuf> {
     let host = host.unwrap_or_default();
-    let session = (!host.is_empty()).then(|| Session::new(host.clone()));
+    let session = (!host.is_empty()).then(|| if root { Session::with_root(host.clone()) } else { Session::new(host.clone()) });
     let duid = session.as_ref().filter(|session| session.reachable(10)).and_then(|session| tv::read_duid(session));
     let redactor = Redactor::new(&host, duid.as_deref());
     let mut text = String::from("# tizenforge report\n");
@@ -149,21 +149,19 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         }
         Err(error) => section(text, "TV", &format!("cannot read it: {error}")),
     }
-    let root = session.has_root().unwrap_or(false);
-    if !root {
-        section(text, "Root", "tizenforge cannot get root, so the report has no packages and no logs");
-        return;
-    }
     let query = "select package, package_version from package_info where package like 'io.github.tizenforge.%' order by package";
-    let packages = session
-        .run(&format!("sqlite3 -readonly {PARSER_DB} {}", q(query)), 60, false)
-        .unwrap_or_else(|error| format!("cannot read them: {error}"));
+    let packages =
+        session.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(query))).unwrap_or_else(|error| format!("cannot read them: {error}"));
     section(text, "TizenForge packages", &packages);
     let home = crate::home::home_control(session, &["get"])
         .and_then(|state| crate::home::add_choice(session, state))
         .map(|state| serde_json::to_string_pretty(&state).unwrap_or_default())
         .unwrap_or_else(|error| format!("cannot read it: {error}"));
     section(text, "Home app", &home);
+    if !session.has_root().unwrap_or(false) {
+        section(text, "Logs", "none, because the report has no root access. `tizenforge report --root` adds the logs");
+        return;
+    }
     let logs = session.run(&log_script(), 120, false).unwrap_or_else(|error| format!("cannot read them: {error}"));
     section(text, "Logs", &logs);
 }
