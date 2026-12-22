@@ -9,13 +9,35 @@ use std::time::{Duration, Instant};
 
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
+pub fn color() -> bool {
+    std::io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
+}
+
+pub fn paint(color: bool, code: u8, text: &str) -> String {
+    if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_owned() }
+}
+
+pub fn dim(text: &str) -> String {
+    paint(color(), 2, text)
+}
+
+pub fn success() -> String {
+    paint(color(), 32, "✓")
+}
+
+pub fn failure() -> String {
+    paint(color(), 31, "✗")
+}
+
 pub fn interactive() -> bool {
     std::io::stdin().is_terminal()
 }
 
 pub fn ask(question: &str) -> Result<String> {
-    print!("{question} ");
-    std::io::stdout().flush()?;
+    eprint!("{question} ");
+    std::io::stderr().flush()?;
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line)? == 0 {
         return Err(Error::message("the input ended"));
@@ -30,7 +52,7 @@ pub fn yes_no(question: &str, default: bool) -> Result<bool> {
             "" => return Ok(default),
             "y" | "yes" => return Ok(true),
             "n" | "no" => return Ok(false),
-            _ => println!("Type y or n."),
+            _ => eprintln!("Type y or n."),
         }
     }
 }
@@ -60,7 +82,7 @@ impl Heartbeat {
         let started = Instant::now();
         let thread = std::thread::spawn(move || {
             while stopped.recv_timeout(HEARTBEAT) == Err(RecvTimeoutError::Timeout) {
-                println!("      Still working after {}.", duration(started.elapsed()));
+                println!("  Still working after {}…", duration(started.elapsed()));
             }
         });
         Heartbeat { stop: Some(stop), thread: Some(thread) }
@@ -83,7 +105,7 @@ pub fn parse_selection(answer: &str, offered: &[&Package]) -> std::result::Resul
         let word = word.to_ascii_lowercase();
         let package = match word.parse::<usize>() {
             Ok(number) => number.checked_sub(1).and_then(|index| offered.get(index)),
-            Err(_) => offered.iter().find(|package| package.name == word),
+            Err(_) => offered.iter().find(|package| package.name == if word == "ssh" { "sshd" } else { &word }),
         };
         let package = package.ok_or_else(|| format!("{word} is not in the list. Type numbers from 1 to {}.", offered.len()))?;
         if !selected.contains(&package.name) {

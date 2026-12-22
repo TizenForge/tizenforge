@@ -119,7 +119,7 @@ fn download(owner: &str, package: &Package) -> Result<PathBuf> {
         return Ok(target);
     }
     let partial = folder.join(format!("{}.part", package.asset()));
-    println!("      Downloading {} {}.", package.title, package.version);
+    eprintln!("  Downloading {} {}.", package.title, package.version);
     curl(&package.release_url(owner, &package.asset()), &partial)?;
     let actual = file_sha256(&partial)?;
     if actual != expected {
@@ -127,7 +127,7 @@ fn download(owner: &str, package: &Package) -> Result<PathBuf> {
         return Err(Error::message(format!("the SHA-256 of {} is {actual}, but SHA256SUMS gives {expected}", package.asset())));
     }
     fs::rename(&partial, &target)?;
-    println!("      Downloaded {:.1} MB, and the checksum is correct.", fs::metadata(&target)?.len() as f64 / 1e6);
+    eprintln!("  Verified download ({:.1} MB).", fs::metadata(&target)?.len() as f64 / 1e6);
     Ok(target)
 }
 

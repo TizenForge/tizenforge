@@ -27,7 +27,7 @@ pub fn is_wrapper(host: &dyn Host, package: &str) -> Result<bool> {
 
 /// The package IDs of the Android apps on the TV.
 pub fn wrappers(host: &dyn Host) -> Result<Vec<String>> {
-    let output = host.run(WRAPPERS_SCRIPT, 30, true)?;
+    let output = if host.has_root()? { host.run(WRAPPERS_SCRIPT, 30, true)? } else { host.read(WRAPPERS_SCRIPT)? };
     Ok(output.lines().map(str::trim).filter(|id| crate::validate::valid_id(id)).map(str::to_string).collect())
 }
 

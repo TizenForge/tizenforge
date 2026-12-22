@@ -51,7 +51,7 @@ The first app also installs a shared Android runtime. Save the package ID from t
 ./tizenforge uninstall org.smarttube.stable
 ```
 
-After removing the last Android app, you can remove the shared runtime with `./tizenforge uninstall io.github.tizenforge.atl`. See [Android apps](docs/run.md#android-apps) for split APKs and updates.
+After removing the last Android app, you can remove the shared runtime with `./tizenforge uninstall atl`. See [Android apps](docs/run.md#android-apps) for split APKs and updates.
 
 ## Choose another tool
 

@@ -124,7 +124,7 @@ pub fn resolve_host(argument: Option<String>) -> Result<String> {
     }
     if interactive() {
         let host = {
-            println!("On the TV, the IP address is in Settings, General, Network, Network Status, IP Settings.");
+            eprintln!("Find the TV address in Settings > General > Network > Network Status > IP Settings.");
             ask("IP address of the TV:")
         }?;
         if !host.is_empty() {
@@ -222,7 +222,6 @@ impl Run<'_> {
             && !self.options.sources.from_source
             && !self.options.sources.flakes.contains_key(&package.name);
         if release && installed.as_deref() == Some(package.version.as_str()) {
-            println!("      {} {} is already installed.", package.title, package.version);
             return Ok(None);
         }
         let owner = &manifest().owner;
@@ -233,10 +232,9 @@ impl Run<'_> {
             return Err(Error::message(format!("{} has the package {id}, not {}", path.display(), package.id)));
         }
         if installed.as_deref() == Some(version.as_str()) {
-            println!("      {} {} is already installed.", package.title, version);
             return Ok(None);
         }
-        println!("      Installing on the TV.");
+        println!("  Installing on the TV…");
         let change = Change::Package { id: package.id.clone(), version, previous: installed.clone() };
         if let Err(error) = crate::install::install(self.host, &path, &SETUP_INSTALL) {
             // The package can be on the TV even when a later part of the install failed.
@@ -328,7 +326,7 @@ impl Run<'_> {
         if !stopped.is_empty() {
             return Err(Error::message(format!("{} {version} is installed, but {} does not run", package.id, stopped.join(", "))));
         }
-        let mut text = format!("{} {version} is installed", package.title);
+        let mut text = format!("Version {version} is on the TV");
         match services.len() {
             0 => {}
             1 => text.push_str(", and its service runs"),
@@ -354,7 +352,7 @@ impl Run<'_> {
         {
             return Err(Error::message(format!("Startup opens {chosen}, not {launcher}")));
         }
-        println!("      Pressing the Home key to test the Launcher. The picture on the TV changes.");
+        println!("  Pressing the Home key to test the Launcher. The picture on the TV changes.");
         // Close the Launcher, so that only the Home key can open it again.
         self.host.run(&format!("app_launcher -t {} > /dev/null 2>&1; sleep 2", q(launcher)), 30, false)?;
         let out = std::env::temp_dir();
@@ -410,7 +408,7 @@ impl Run<'_> {
             Ok(output) if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "0" => {
                 if stale_host_key(&self.address) {
                     println!(
-                        "      The host key of TizenForge SSH changed. Remove the old key with `ssh-keygen -R {}`, then log in.",
+                        "  ! The host key of TizenForge SSH changed. Remove the old key with `ssh-keygen -R {}`, then log in.",
                         self.address
                     );
                 }
@@ -428,10 +426,9 @@ impl Run<'_> {
     fn revert(&mut self, index: usize) -> Result<()> {
         let entry = self.record.steps[index].clone();
         let change = entry.change.clone().expect("an open change");
-        println!("  revert {}", entry.step);
         let result = match &change {
             Change::Package { id, previous: Some(previous), .. } => {
-                println!("      keep {id}: version {previous} was installed before setup");
+                println!("  - Kept {}, because version {previous} was there before setup", package_name(id));
                 Ok(())
             }
             Change::Package { id, previous: None, .. } => self.uninstall(id),
@@ -461,23 +458,23 @@ impl Run<'_> {
 
     fn uninstall(&self, id: &str) -> Result<()> {
         if self.installed_version(id)?.is_none() {
-            println!("      {id} is not installed");
+            println!("  - {} is not installed", package_name(id));
             return Ok(());
         }
         if id == package("firewall").id {
             let conf = format!("{APPS_RW}/{id}/data/firewall.conf");
             let on = self.host.run(&format!("grep -q -E '^(mode (on|enforce)|wifi waits)' {} && echo on; true", q(&conf)), 30, false)?;
             if on.trim() == "on" {
-                println!("      the firewall is On, so its rules stay until the next restart of the TV");
+                println!("  ! Firewall is on. Restart the TV to clear its rules");
             }
         }
         if let Err(error) = crate::install::uninstall(self.host, id) {
-            println!("      {error}");
+            println!("  ! {error}");
         }
         if self.installed_version(id)?.is_some() {
             return Err(Error::message(format!("{id} is still installed")));
         }
-        println!("      removed {id}");
+        println!("  {} Removed {}", ui::success(), package_name(id));
         Ok(())
     }
 
@@ -504,7 +501,7 @@ impl Run<'_> {
         if now != target {
             return Err(Error::message(format!("the Home app is {now}, not {target}")));
         }
-        println!("      the Home app is {target}");
+        println!("  {} The Home button opens {}", ui::success(), package_name(target));
         Ok(())
     }
 
@@ -514,12 +511,16 @@ impl Run<'_> {
     }
 
     fn rollback(&mut self) -> Result<()> {
-        println!("Roll back the changes of setup:");
+        println!("Undoing the changes of setup");
         for index in self.record.open_changes() {
             self.revert(index)?;
         }
         Ok(())
     }
+}
+
+fn package_name(id: &str) -> String {
+    crate::cli::output::name(id)
 }
 
 /// The app of the System package that the TV opens as its Home app.
@@ -536,7 +537,7 @@ fn release_remotes(host: &dyn Host) -> Result<()> {
         return Ok(());
     }
     let keys = format!("{}.keys", package("system").id);
-    println!("      {} copies of the remote controls remain, so tizenforge stops {keys}", remaining.trim());
+    println!("  ! {} copies of the remote controls remain, so tizenforge stops {keys}", remaining.trim());
     host.run(&format!("app_launcher -k {} > /dev/null 2>&1; sleep 2; {count}", q(&keys)), 60, false).and_then(|left| match left.trim() {
         "0" | "" => Ok(()),
         left => Err(Error::message(format!("{left} copies of the remote controls remain after the stop of {keys}"))),
@@ -616,13 +617,13 @@ pub(crate) fn check_link(address: &str, session: &Session) -> Result<()> {
 
 /// Waits until the TV accepts the PC. The user can correct the address, so this returns the address that works.
 fn connect(mut address: String, options: &Options) -> Result<String> {
-    println!("Connecting to the TV at {address}.");
+    println!("Connecting to the TV at {address}");
     let mut before = None;
     loop {
         let session = Session::with_root(address.clone());
         let link = tv::probe(&address, || session.reachable(10));
         if link == tv::Link::Ready {
-            println!("The TV accepts this PC.");
+            println!("  {} Connected", ui::success());
             return Ok(address);
         }
         let pc = tv::pc_address(&address);
@@ -640,7 +641,7 @@ fn connect(mut address: String, options: &Options) -> Result<String> {
         if !answer.is_empty() {
             address = answer;
         }
-        println!("Connecting to the TV at {address}.");
+        println!("Connecting to the TV at {address}");
     }
 }
 
@@ -772,6 +773,18 @@ impl Run<'_> {
         Ok(outcome)
     }
 
+    /// What the step changed, from its record. The same version does not prove that the package is the same build.
+    fn outcome(&self, step: Step) -> String {
+        match (step, self.record.steps.last().and_then(|entry| entry.change.as_ref())) {
+            (Step::Package(_), Some(Change::Package { previous: Some(previous), .. })) => format!("Updated from {previous}. "),
+            (Step::Package(_), Some(_)) => "Installed. ".into(),
+            (Step::Package(_), None) => "Skipped, because the TV has the same version. ".into(),
+            (Step::Home, Some(_)) => "Changed. ".into(),
+            (Step::Home | Step::Keys, None) => "No change was necessary. ".into(),
+            _ => String::new(),
+        }
+    }
+
     fn execute(&mut self, step: Step) -> Result<Outcome> {
         loop {
             let started = Instant::now();
@@ -781,19 +794,21 @@ impl Run<'_> {
             };
             let error = match outcome {
                 Ok(check) => {
-                    println!("      Done in {}. {check}.", ui::duration(started.elapsed()));
+                    let time = started.elapsed();
+                    let time = if time.as_secs() < 2 { String::new() } else { format!(" ({})", ui::duration(time)) };
+                    println!("  {} {}{check}.{}", ui::success(), self.outcome(step), ui::dim(&time));
                     return Ok(Outcome::Done);
                 }
                 Err(error) => error,
             };
-            println!("      Failed: {}.", error.to_string().trim_end_matches('.'));
+            println!("  {} {} failed: {}.", ui::failure(), step.title(), error.to_string().trim_end_matches('.'));
             println!();
             if step == Step::Root {
                 println!("The guide tells which firmware works: {GUIDE}");
             }
             let has_changes = !self.record.open_changes().is_empty();
             match choose_after_failure(self.options, step != Step::Root, has_changes)? {
-                Choice::Retry => println!("Trying again: {}.", step.title()),
+                Choice::Retry => println!("Trying again: {}", step.title()),
                 Choice::Continue => {
                     self.record.steps.last_mut().expect("the step has an entry").state = State::Accepted;
                     self.save()?;
@@ -801,7 +816,7 @@ impl Run<'_> {
                 }
                 Choice::Rollback => {
                     self.rollback()?;
-                    println!("Setup rolled back all its changes.");
+                    println!("Setup undid all its changes.");
                     print_report_hint();
                     return Ok(Outcome::Ended);
                 }
@@ -826,15 +841,15 @@ fn next_steps(optional: &[String]) -> Vec<String> {
     let has = |name: &str| optional.iter().any(|selected| selected == name);
     let mut lines = vec!["Press the Home key of the remote to open the Launcher.".to_string()];
     lines.push(if has("atl") {
-        "To install an Android app, run `tizenforge install app.apk`.".into()
+        "Install an Android app:  tizenforge install app.apk".into()
     } else {
-        "To use Android apps, add the Android runtime with `tizenforge setup --with atl`.".into()
+        "Install an Android app:  tizenforge install app.apk (this also installs the Android runtime)".into()
     });
     if has("sshd") {
         lines.push(PAIRING.into());
     }
-    lines.push("To add optional packages later, run `tizenforge setup` again.".into());
-    lines.push("To undo the setup, run `tizenforge setup --remove`.".into());
+    lines.push("Add a tool:              tizenforge setup --with firewall".into());
+    lines.push("Undo the setup:          tizenforge setup --remove".into());
     lines
 }
 
@@ -843,10 +858,13 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     if options.dry_run {
         let record = Record::load(&address)?.unwrap_or_default();
         let steps = plan(&select_optional(options, &record)?, options.ssh_keys.is_some());
-        println!("On the TV at {address}, setup first checks the connection, reads the model and gets temporary root access.");
-        println!("Then it does these steps:");
+        println!("Preview for the TV at {address}. This changes nothing.");
+        println!();
+        println!("Setup first checks the TV and gets root access until the next restart. Then it does these steps:");
         print_plan(&steps, &record, Some(&options.sources));
-        println!("Setup checks each step on the TV. The record is {}", record::path(&address).display());
+        println!();
+        println!("To start, run the same command without --dry-run.");
+        println!("Setup saves its progress in {}", record::path(&address).display());
         return Ok(0);
     }
     if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
@@ -854,22 +872,23 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
     let address = connect(address, options)?;
     crate::config::save_host(&address)?;
-    println!("Checking the TV. This installs nothing.");
+    println!();
+    println!("Checking the TV. This installs nothing");
     let findings = check::run(&Session::new(address.clone()));
     check::print(&findings);
     check::require(&findings)?;
-    println!("Setup needs root on the TV. The root access is temporary, and a restart of the TV ends it.");
+    println!();
+    println!("Getting root access. A restart of the TV ends it");
     let session = Session::with_root(address.clone());
     let record = Record::load(&address)?.unwrap_or_default();
     let mut run = Run { host: &session, address, options, record, keys: Vec::new() };
     for step in [Step::Info, Step::Root] {
-        println!("{}.", step.title());
         match run.execute(step)? {
             Outcome::Ended => return Ok(1),
             Outcome::Done | Outcome::Accepted => {}
         }
         if step == Step::Info && run.record.info.as_ref().is_some_and(|info| info.firmware != tv::TESTED_FIRMWARE) {
-            println!("      The project tested only the firmware {}, so a step can fail on this TV.", tv::TESTED_FIRMWARE);
+            println!("  ! The project tested only the firmware {}, so a step can fail on this TV", tv::TESTED_FIRMWARE);
         }
     }
 
@@ -879,7 +898,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         run.keys = options.ssh_keys.clone().unwrap_or_default();
     }
     println!();
-    println!("Setup does these steps on the TV:");
+    println!("Setup will do these steps:");
     print_plan(&steps, &run.record, None);
     let changes = steps.iter().any(|step| run.record.last(&step.id()).is_none_or(|entry| entry.state != State::Done));
     if changes && interactive() && !options.yes && !yes_no("Start now?", true)? {
@@ -893,14 +912,14 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     let mut accepted = Vec::new();
     for (number, step) in steps.iter().copied().enumerate() {
         println!();
-        println!("Step {} of {}: {}.", number + 1, steps.len(), step.title());
+        println!("{} {}", ui::dim(&format!("[{}/{}]", number + 1, steps.len())), step.title());
         // A step that is done and still passes its check needs no new action. A key file from the user is a new action.
         let new_keys = step == Step::Keys && options.ssh_keys.is_some();
         if !new_keys
             && run.record.last(&step.id()).is_some_and(|entry| entry.state == State::Done)
             && let Ok(check) = run.check(step)
         {
-            println!("      Done before. {check}.");
+            println!("  {} Done before, and it still works. {check}.", ui::success());
             continue;
         }
         match run.execute(step)? {
@@ -911,7 +930,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
     println!();
     if !accepted.is_empty() {
-        println!("Setup ended, but these steps failed:");
+        println!("{} Setup ended, but these steps failed:", ui::failure());
         for title in &accepted {
             println!("  - {title}");
         }
@@ -919,9 +938,11 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         print_report_hint();
         return Ok(1);
     }
-    println!("TizenForge is ready. The setup took {}.", ui::duration(started.elapsed()));
+    println!("{} TizenForge is ready. The setup took {}.", ui::success(), ui::duration(started.elapsed()));
+    println!();
+    println!("Next");
     for line in next_steps(&run.record.optional) {
-        println!("  - {line}");
+        println!("  {line}");
     }
     Ok(0)
 }
@@ -948,7 +969,11 @@ pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i3
     let record = Record::load(&address)?.unwrap_or_default();
     let open = record.open_changes();
     let extra: Vec<&Package> = if all { manifest().packages.iter().rev().collect() } else { Vec::new() };
-    println!("tizenforge setup --remove does these steps on the TV at {address}:");
+    if dry_run {
+        println!("Preview for the TV at {address}. This changes nothing.");
+        println!();
+    }
+    println!("The removal does these steps on the TV at {address}:");
     for index in &open {
         let entry = &record.steps[*index];
         let what = match entry.change.as_ref().expect("open change") {
@@ -1006,7 +1031,7 @@ pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i3
             remaining.push(package.id.as_str());
         }
     }
-    println!("The Home app is Samsung Home.");
+    println!("{} The removal is complete. The Home button opens Samsung Home.", ui::success());
     if !remaining.is_empty() {
         println!(
             "These TizenForge packages are still installed: {}. Remove them with `tizenforge setup --remove --all`.",
@@ -1092,8 +1117,8 @@ mod tests {
     #[test]
     fn the_next_steps_fit_the_selection() {
         let without = next_steps(&[]).join("\n");
-        assert!(without.contains("--with atl") && !without.contains("tizenforge ssh"));
+        assert!(without.contains("also installs the Android runtime") && !without.contains("tizenforge ssh"));
         let with = next_steps(&["atl".into(), "sshd".into()]).join("\n");
-        assert!(with.contains("install app.apk") && with.contains("tizenforge ssh") && !with.contains("--with atl"));
+        assert!(with.contains("install app.apk") && with.contains("tizenforge ssh") && !with.contains("also installs"));
     }
 }

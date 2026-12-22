@@ -93,7 +93,7 @@ impl Finding {
 
     /// The lines for a person: a mark, what is tested and the detail. A problem also has its fix.
     fn marked(&self, color: bool) -> String {
-        let paint = |code: u8, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
+        let paint = |code, text: &str| super::ui::paint(color, code, text);
         let (title, fix) = self.help();
         let title = format!("{title:<17}");
         let (mark, code) = match self.status {
@@ -109,7 +109,7 @@ impl Finding {
 /// Prints the checks: marks and fixes in a terminal, and one plain line for each check in a pipe or a file.
 pub fn print(findings: &[Finding]) {
     let terminal = std::io::stdout().is_terminal();
-    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let color = super::ui::color();
     for finding in findings {
         println!("{}", if terminal { finding.marked(color) } else { finding.line() });
     }

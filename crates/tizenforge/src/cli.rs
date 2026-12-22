@@ -1,3 +1,5 @@
+pub(crate) mod output;
+
 use crate::apk;
 use crate::app;
 use crate::error::{Error, Result};
@@ -13,6 +15,7 @@ use crate::setup::source::Sources;
 use crate::validate::validate_id;
 use crate::vconf;
 use clap::{Parser, Subcommand};
+use output::Output;
 use serde::Serialize;
 use serde_json::json;
 use std::ffi::OsString;
@@ -21,7 +24,7 @@ use std::io::Write;
 use std::path::Path;
 
 #[derive(Parser, Debug)]
-#[command(name = "tizenforge", version, about = "Check a Samsung TV, install Android apps and develop apps for Tizen")]
+#[command(name = "tizenforge", version, help_template = include_str!("cli/help.txt"))]
 pub struct Args {
     #[command(subcommand)]
     pub command: Commands,
@@ -30,204 +33,231 @@ pub struct Args {
 /// The commands without this flag use only SDB. Only `install` can start a root session, after a yes in the terminal.
 #[derive(clap::Args, Debug)]
 pub struct Root {
-    /// Permit root on the TV. The root access is temporary, and a restart of the TV ends it
+    /// Allow full TV access until the next restart
     #[arg(long)]
     pub root: bool,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    /// [root] Set up TizenForge on a TV with Developer Mode, step by step, or remove it with --remove
+    /// Set up Launcher and services or undo setup. Needs root.
+    #[command(
+        after_help = "Preview installation or removal before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --remove --dry-run"
+    )]
     Setup {
-        /// The IP address of the TV. tizenforge saves it for the other commands
+        /// TV address to save for later commands
         address: Option<String>,
-        /// Show the steps and do nothing
+        /// Preview changes without applying them
         #[arg(long)]
         dry_run: bool,
         /// Restore Samsung Home and remove what setup installed
         #[arg(long)]
         remove: bool,
-        /// With --remove: also remove the TizenForge packages that setup did not install
+        /// With --remove, include pre-existing packages
         #[arg(long, requires = "remove")]
         all: bool,
-        /// The optional packages, as a comma list, or none: firewall, sshd, python3, strace, atl
-        #[arg(long, value_delimiter = ',', conflicts_with = "remove")]
+        /// Tools with commas: firewall,ssh,python3,strace,atl or none
+        #[arg(long, value_delimiter = ',', conflicts_with = "remove", value_name = "TOOLS")]
         with: Option<Vec<String>>,
-        /// What to do when a check fails without a terminal: ask, continue, stop or rollback
-        #[arg(long, default_value = "ask")]
+        /// ask, continue, stop or rollback
+        #[arg(long, default_value = "ask", help_heading = "Automation", value_name = "ACTION")]
         on_failure: crate::setup::OnFailure,
-        /// Answer yes to the questions: install no optional package unless --with names it
-        #[arg(long, short = 'y')]
+        /// Skip confirmation. Use --with for optional tools
+        #[arg(long, short = 'y', help_heading = "Automation")]
         yes: bool,
-        /// For a script: a public key file to copy to the TV, in place of `Add a computer` in the app SSH
-        #[arg(long = "ssh-key", value_name = "FILE")]
+        /// Use a public key file for SSH
+        #[arg(long = "ssh-key", value_name = "FILE", help_heading = "Automation")]
         ssh_keys: Vec<String>,
-        /// Build the packages from the pinned flakes, not the release files. This needs Nix
-        #[arg(long)]
+        /// Build pinned sources with Nix
+        #[arg(long, help_heading = "Developer options")]
         from_source: bool,
-        /// Build one package from this flake, for example --flake launcher=path:../launcher
-        #[arg(long = "flake", value_name = "NAME=REF")]
+        /// Use a specific flake for one package
+        #[arg(long = "flake", value_name = "NAME=REF", help_heading = "Developer options")]
         flakes: Vec<String>,
-        /// Take the packages from the <package id>.tpk files in this folder
-        #[arg(long, value_name = "FOLDER")]
+        /// Use TPK files named by package ID
+        #[arg(long, value_name = "FOLDER", help_heading = "Developer options")]
         packages: Option<String>,
     },
-    /// [root] Remove every TizenForge change from the TV and make Samsung Home the Home app, also without a setup record
+    /// Remove all TizenForge changes and restore Samsung Home. Needs root.
+    #[command(after_help = "Preview removals first with tizenforge reset --dry-run.")]
     Reset {
-        /// The IP address of the TV (default: the saved address)
+        /// TV address. Defaults to the saved address
         address: Option<String>,
-        /// Show the steps and do nothing
+        /// Preview changes without applying them
         #[arg(long)]
         dry_run: bool,
-        /// Also remove the Android apps that use the ATL runtime, without a separate question
+        /// Also delete Android apps without a separate prompt
         #[arg(long)]
         apps: bool,
-        /// Answer yes to the confirmation
-        #[arg(long, short = 'y')]
+        /// Skip confirmation
+        #[arg(long, short = 'y', help_heading = "Automation")]
         yes: bool,
     },
-    /// [SDB] Check the TV without installing an app. Add --root to test root access
+    /// Test the TV without installing anything. Add --root to test root access.
+    #[command(after_help = "Enable Developer Mode on the TV and restart it first.\n\n  tizenforge check\n  tizenforge check 192.0.2.50")]
     Check {
         #[command(flatten)]
         root: Root,
-        /// The IP address of the TV (default: the saved address)
+        /// TV address. Defaults to the saved address
         address: Option<String>,
     },
-    /// [SDB] Write a file for a bug report, without the addresses and other personal values. --root adds the logs
+    /// Write a diagnostic report without personal addresses. Add --root for logs.
     Report {
         #[command(flatten)]
         root: Root,
-        /// The output file (default tizenforge-report-<time>.md)
+        /// Output file for the report
         #[arg(long)]
         out: Option<String>,
     },
-    /// [SDB] Install an Android APK, a TV package or a named tool such as ssh or firewall
+    /// Install an Android app, a TV package or a TizenForge tool.
+    #[command(
+        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh, firewall, atl, system, python3, strace, hdmi, usb-ethernet\n\nAndroid apps and Launcher need no root. SSH and Firewall need root."
+    )]
     Install {
         #[command(flatten)]
+        output: Output,
+        #[command(flatten)]
         root: Root,
-        /// A .wgt, .tpk or .apk file, or a package name such as ssh, firewall or atl@0.1.0
+        /// An APK, TPK, WGT or tool name such as launcher or ssh
         #[arg(value_name = "PACKAGE")]
         wgt: String,
-        /// Start the services with the TV without asking. Requires --root
+        /// Start services with the TV. Requires --root
         #[arg(long, requires = "root", conflicts_with = "no_autostart")]
         autostart: bool,
-        /// Install the package, but do not start its services with the TV
+        /// Install without enabling startup services
         #[arg(long)]
         no_autostart: bool,
-        /// For ssh in a script: a public key file to copy to the TV, in place of `Add a computer` in the app SSH
-        #[arg(long = "ssh-key", value_name = "FILE", requires = "root")]
+        /// Use a public key file for SSH. Requires --root
+        #[arg(long = "ssh-key", value_name = "FILE", requires = "root", help_heading = "Automation")]
         ssh_keys: Vec<String>,
-        /// The split APKs of an .apk, for an app from a store that sends split APKs
+        /// Additional APKs for a split installation
         splits: Vec<String>,
-        /// Build the ATL wrapper of an .apk on this computer with Nix, for developers of ATL
-        #[arg(long)]
+        /// Build the APK wrapper locally with Nix
+        #[arg(long, help_heading = "Developer options")]
         build: bool,
-        /// The folder with author.p12, distributor.p12 and password, to sign each package again
-        #[arg(long = "sign-dir", env = "TV_SIGN_DIR")]
+        /// Sign with certificates here
+        #[arg(long = "sign-dir", env = "TV_SIGN_DIR", help_heading = "Developer options", hide_env_values = true, value_name = "DIR")]
         sign_dir: Option<String>,
-        /// The flake reference of ATL for an .apk, for example path:../android-translation-layer
-        #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL)]
+        /// Runtime flake for --build
+        #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL, help_heading = "Developer options", hide_default_value = true, hide_env_values = true)]
         atl: String,
     },
-    /// [SDB] Uninstall a package without a backup. Some packages need --root
+    /// Remove a package and its data. Some packages need root.
+    #[command(after_help = "Examples:\n  tizenforge uninstall ssh\n  tizenforge uninstall org.smarttube.stable")]
     Uninstall {
+        #[command(flatten)]
+        output: Output,
+        /// A tool name such as ssh, or a package ID
         package: String,
         #[command(flatten)]
         root: Root,
     },
-    /// [SDB] Build, install and start an app. --root adds its log, its exit code, its screenshots and the keys
+    /// Build and start an app. Logs, exit codes, keys and screenshots need root.
+    #[command(
+        after_help = "Examples:\n  tizenforge run .\n  tizenforge run app.apk\n  tizenforge run --root . --keys down,screenshot,back"
+    )]
     Run {
         #[command(flatten)]
+        output: Output,
+        #[command(flatten)]
         root: Root,
-        /// A flake reference, a .tpk or .apk file, or with --installed a package ID
+        /// A flake, TPK, APK or installed package ID
         target: String,
-        /// Use the installed package, without a build and an install
+        /// Start an installed package by name or ID
         #[arg(long)]
         installed: bool,
-        /// Build the ATL wrapper of an .apk on this computer with Nix, for developers of ATL
-        #[arg(long)]
+        /// Build the APK wrapper locally with Nix
+        #[arg(long, help_heading = "Developer options")]
         build: bool,
-        /// Build the app of a local folder with cargo in place of Nix, which takes seconds after a change
-        #[arg(long, conflicts_with_all = ["installed", "build"])]
+        /// Build local changes with Cargo
+        #[arg(long, conflicts_with_all = ["installed", "build"], help_heading = "Developer options")]
         dev: bool,
-        /// The time from the start to the first key or to the stop (default 5)
-        #[arg(long, default_value_t = 5.0)]
+        /// Wait before sending keys or stopping
+        #[arg(long, default_value_t = 5.0, help_heading = "Testing with --root")]
         seconds: f64,
-        /// Comma list of remote keys, pauses in seconds, and screenshot
-        #[arg(long, default_value = "")]
+        /// Keys, pauses and screenshots separated by commas
+        #[arg(long, default_value = "", help_heading = "Testing with --root", hide_default_value = true)]
         keys: String,
-        /// Do not stop the app at the end
-        #[arg(long)]
+        /// Leave the app open
+        #[arg(long, help_heading = "Testing with --root")]
         keep: bool,
-        /// The folder for the logs and the screenshots (default ~/.cache/tizenforge/run)
-        #[arg(long)]
+        /// Save logs and screenshots here
+        #[arg(long, help_heading = "Testing with --root")]
         out: Option<String>,
-        /// More arguments of nix build in one string
-        #[arg(long = "nix-args", default_value = "")]
+        /// Pass extra arguments to nix build
+        #[arg(long = "nix-args", default_value = "", help_heading = "Developer options", hide_default_value = true, value_name = "ARGS")]
         nix_args: String,
-        /// The folder with author.p12, distributor.p12 and password, to sign each package again
-        #[arg(long = "sign-dir", env = "TV_SIGN_DIR")]
+        /// Sign with certificates here
+        #[arg(long = "sign-dir", env = "TV_SIGN_DIR", help_heading = "Developer options", hide_env_values = true, value_name = "DIR")]
         sign_dir: Option<String>,
-        /// The flake reference of ATL for an .apk, for example path:../android-translation-layer
-        #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL)]
+        /// Runtime flake for --build
+        #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL, help_heading = "Developer options", hide_default_value = true, hide_env_values = true)]
         atl: String,
     },
-    /// [root] Print the log files of an installed app, the kernel log or the platform log
+    /// Read app or system logs. Needs root.
     Log {
         #[command(flatten)]
         root: Root,
-        /// The package ID of an installed app, or with --dlog the arguments of dlogutil after --
-        #[arg(value_name = "APP | DLOGUTIL ARGUMENTS")]
+        /// Tool name or package ID. With --dlog, its arguments
+        #[arg(value_name = "APP")]
         args: Vec<String>,
         /// Print the kernel log (dmesg)
         #[arg(long, conflicts_with = "dlog")]
         kernel: bool,
-        /// Run dlogutil on the TV. Without arguments it prints the last lines
+        /// Print the platform log with dlogutil
         #[arg(long)]
         dlog: bool,
         /// Print new lines until Ctrl-C
         #[arg(long, conflicts_with = "dlog")]
         follow: bool,
-        /// The number of last lines of each file
+        /// Show this many lines from each file
         #[arg(long, default_value_t = 100)]
         lines: usize,
     },
-    /// [root] Press remote keys for the app that has the focus
+    /// Send remote keys to the active app. Needs root.
     Key {
         #[command(flatten)]
+        output: Output,
+        #[command(flatten)]
         root: Root,
-        /// Comma list of remote keys, pauses in seconds, and screenshot
+        /// Keys, pauses and screenshots separated by commas
         keys: String,
-        /// The folder for the screenshots (default ~/.cache/tizenforge/key)
+        /// Save screenshots here
         #[arg(long)]
         out: Option<String>,
     },
-    /// [root] Take a screenshot of the TV screen without a change to the running apps
+    /// Save the TV screen as a PNG. Needs root.
     Screenshot {
         #[command(flatten)]
+        output: Output,
+        #[command(flatten)]
         root: Root,
-        /// The PNG file (default ~/.cache/tizenforge/screenshots/<time>.png)
+        /// Output PNG. Defaults to the screenshot cache
         file: Option<String>,
-        /// The package ID of a running native app. The app writes its own frame, which also works for a GL window
+        /// Capture a native app by ID, including GL windows
         #[arg(long)]
         app: Option<String>,
     },
-    /// [root] Run a shell command on the TV
+    /// Run one shell command on the TV. Needs root.
     Exec {
         #[command(flatten)]
         root: Root,
         /// The shell command
         script: String,
     },
-    /// [root] Copy local files to a folder on the TV
+    /// Copy files to a folder on the TV. Needs root.
     Push {
+        #[command(flatten)]
+        output: Output,
         #[command(flatten)]
         root: Root,
         #[arg(required = true, num_args = 2.., value_name = "FILES... FOLDER")]
         args: Vec<String>,
     },
-    /// [root] Copy a file from the TV
+    /// Copy a file from the TV. Needs root.
     Pull {
+        #[command(flatten)]
+        output: Output,
         #[command(flatten)]
         root: Root,
         /// The path of the file on the TV
@@ -235,40 +265,50 @@ pub enum Commands {
         /// The local path for the copy
         local: String,
     },
-    /// Run a command with exclusive access to the TV, and release the access when the command ends
+    /// Reserve the TV for the duration of a command.
     Lock {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "COMMAND")]
         cmd: Vec<String>,
     },
-    /// Run `ssh root@<TV>` with these arguments. This needs TizenForge SSH
+    /// Connect to TizenForge SSH on the TV as root.
+    #[command(after_help = "For the first connection, select Add a computer on the TV.")]
     Ssh {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
     },
-    /// [SDB] Show or change the Home app. A change of the app that Startup opens needs --root
+    /// See or change what opens when you press Home.
+    #[command(
+        after_help = "Examples:\n  tizenforge home get\n  tizenforge home set launcher\n  tizenforge home set com.samsung.tv.csfs    # Samsung Home\n\nChanging the app that Startup opens needs --root."
+    )]
     Home {
+        #[command(flatten)]
+        output: Output,
         #[command(flatten)]
         root: Root,
         #[arg(value_parser = ["get", "set"])]
         action: String,
-        /// An app ID for set
+        /// Tool name or app ID for set
         target: Option<String>,
-        /// When Startup is the Home app, replace Startup and not its choice
+        /// Replace Startup itself as the TV Home app
         #[arg(long)]
         tv: bool,
     },
-    /// [root] Read or write vconf keys on the TV
+    /// Read or change TV settings. Needs root.
     Vconf {
+        #[command(flatten)]
+        output: Output,
         #[command(flatten)]
         root: Root,
         #[arg(value_parser = ["get", "set"])]
         action: String,
-        /// Keys for get; a type and key-value pairs for set
+        /// Keys to read, or a type and key-value pairs to set
         #[arg(required = true, num_args = 1.., value_name = "ARGUMENTS")]
         args: Vec<String>,
     },
-    /// Turn the TV on [SDB] or off [root], or reboot it [root]
+    /// Turn the TV on, put it in standby or restart it. Standby and restart need root.
     Power {
+        #[command(flatten)]
+        output: Output,
         #[command(flatten)]
         root: Root,
         #[arg(value_parser = ["on", "off", "reboot"])]
@@ -358,23 +398,29 @@ fn named_package(name: &str) -> Option<Package> {
 }
 
 /// Downloads and installs one TizenForge package.
-fn install_named(session: &Session, package: &Package, options: &install::Options, ssh_keys: &[String]) -> Result<String> {
+fn install_named(session: &Session, package: &Package, options: &install::Options, ssh_keys: &[String], output: Output) -> Result<()> {
     if let Some(missing) = ssh_keys.iter().find(|file| !Path::new(file).is_file()) {
         return Err(Error::message(format!("the key file {missing} does not exist")));
     }
     check::before_install(session, package)?;
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
-    eprintln!("tizenforge: installing {} {}", package.title, package.version);
+    eprintln!("  Installing {}…", package.title);
     let out = install::install_or_ask(session, &path, options, || root_session(session.host()))?;
+    // Home selection is a separate choice. Report the completed install first.
+    if output.human() {
+        let version = crate::setup::source::tpk_version(&path).unwrap_or_default();
+        writeln!(std::io::stdout(), "{}", output::installed(&package.title, &version))?;
+    }
     if package.name == "launcher"
         && let Err(error) = crate::home::offer(session, &package.id, &package.title, options.confirm)
     {
-        eprintln!("tizenforge: the package is installed, but the home screen did not change: {error}");
+        eprintln!("The Launcher is installed, but the Home screen did not change: {error}");
     }
     if package.name == "sshd" {
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
         if !keys.is_empty() {
-            crate::setup::copy_keys(session, &keys)?;
+            crate::setup::copy_keys(session, &keys)
+                .map_err(|error| Error::message(format!("TizenForge SSH is installed, but the key was not copied: {error}")))?;
         }
         let running = session.read(&format!("app_launcher -r {} 2>/dev/null; true", package.id))?.contains("result: running");
         if running {
@@ -383,12 +429,39 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
             eprintln!("TizenForge SSH does not run. To start it, now and with the TV:\n  tizenforge install --root ssh");
         }
     }
-    Ok(out)
+    if !output.human() {
+        print_json(&out)?;
+    }
+    Ok(())
 }
 
 /// The TizenForge package that the argument of `install` names. A file wins over a name, but a folder does not.
 fn package_of_argument(folder: &Path, argument: &str) -> Option<Package> {
     if folder.join(argument).is_file() { None } else { named_package(argument) }
+}
+
+/// The package ID of an argument, which can also be a name such as `ssh`. A package ID has a dot, and a name has none.
+fn package_id(argument: &str) -> String {
+    let name = if argument.contains(['.', '@']) { None } else { named_package(argument) };
+    name.map_or_else(|| argument.to_string(), |package| package.id)
+}
+
+/// Keeps the TV usable after the uninstall of a package that others need. Returns false when the user cancels.
+fn prepare_uninstall(host: &dyn Host, id: &str, ask: Option<install::Confirm>) -> Result<bool> {
+    let is = |name: &str| manifest::find(name).is_ok_and(|package| package.id == id);
+    if is("atl") {
+        let apps = apk::wrappers(host)?;
+        if !apps.is_empty() {
+            eprintln!("These Android apps do not start without the Android runtime:\n  {}", apps.join("\n  "));
+            if let Some(ask) = ask {
+                return ask("Remove the runtime?");
+            }
+        }
+    }
+    if is("launcher") || is("system") {
+        crate::home::leave(host, id)?;
+    }
+    Ok(true)
 }
 
 /// The question of a command, or `None` without a terminal.
@@ -410,7 +483,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 let (name, reference) = crate::setup::source::parse_flake(flake)?;
                 sources.flakes.insert(name, reference);
             }
-            let optional = with.map(|names| names.into_iter().filter(|name| !name.is_empty() && name != "none").collect());
+            let optional = with.map(|names| {
+                let names = names.into_iter().filter(|name| !name.is_empty() && name != "none");
+                names.map(|name| if name == "ssh" { "sshd".into() } else { name }).collect()
+            });
             let options = crate::setup::Options {
                 optional,
                 sources,
@@ -462,7 +538,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             std::io::stderr().write_all(&output.stderr)?;
             Ok(output.code)
         }
-        Commands::Push { args, root } => {
+        Commands::Push { output, args, root } => {
             let session = rooted(root)?;
             let folder = args[args.len() - 1].clone();
             let mut names = Vec::new();
@@ -476,34 +552,44 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 session.push(&data, &remote, 0o644)?;
                 names.push(name.to_string());
             }
-            print_json(&names)?;
+            output
+                .print(&names, || format!("Copied {} to {}", crate::setup::ui::count(names.len() as u64, "file"), output::line(&folder)))?;
             Ok(0)
         }
-        Commands::Pull { remote, local, root } => {
+        Commands::Pull { output, remote, local, root } => {
             let session = rooted(root)?;
             let digest = session.pull(&remote, &local)?;
-            print_json(&digest)?;
+            output.print(&digest, || format!("Saved {}\n  SHA-256: {digest}", output::line(&local)))?;
             Ok(0)
         }
-        Commands::Power { action, mac, root } => {
+        Commands::Power { output, action, mac, root } => {
             let session = if action == "on" { Session::new(require_host()?) } else { rooted(root)? };
-            let value = match action.as_str() {
+            match action.as_str() {
                 "on" => {
-                    serde_json::to_value(power::wake(&session, mac.as_deref(), 120)?).map_err(|error| Error::message(error.to_string()))?
+                    let result = power::wake(&session, mac.as_deref(), 120)?;
+                    output.print(&result, || if result.woke { "The TV is on." } else { "The TV was already on." }.into())?;
                 }
-                "off" => serde_json::to_value(power::power_off(&session, 600)?).map_err(|error| Error::message(error.to_string()))?,
-                "reboot" => json!(power::reboot(&session, 600)?),
+                "off" => {
+                    let result = power::power_off(&session, 600)?;
+                    output.print(&result, || {
+                        if result.off { "The TV is in standby." } else { "The TV did not answer. No key was sent." }.into()
+                    })?;
+                }
+                "reboot" => {
+                    let result = power::reboot(&session, 600)?;
+                    output.print(&result, || "The TV restarted and the Home app is running.".into())?;
+                }
                 other => return Err(Error::message(format!("unknown power action: {other}"))),
-            };
-            print_json(&value)?;
+            }
             Ok(0)
         }
-        Commands::Home { action, target, tv, root } => {
+        Commands::Home { output, action, target, tv, root } => {
             let session = session(root)?;
             let arguments: Vec<String> = match (action.as_str(), target) {
                 ("get", None) => vec!["get".to_string()],
                 ("get", Some(_)) => return Err(Error::message("home get takes no target")),
                 ("set", Some(target)) => {
+                    let target = package_id(&target);
                     validate_id("app ID", &target)?;
                     vec!["set".to_string(), target]
                 }
@@ -523,10 +609,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                     add_choice(&session, home_control(&session, &arguments)?)?
                 }
             };
-            print_json(&result)?;
+            output.print(&result, || output::home(&result, action == "set"))?;
             Ok(0)
         }
-        Commands::Vconf { action, args, root } => {
+        Commands::Vconf { output, action, args, root } => {
             let session = rooted(root)?;
             let result = match action.as_str() {
                 "get" => vconf::get(&session, &args)?,
@@ -536,10 +622,16 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 }
                 _ => unreachable!(),
             };
-            print_json(&result)?;
+            output.print(&result, || {
+                result
+                    .iter()
+                    .map(|(key, entry)| format!("{} = {} ({})", output::line(key), output::line(&entry.value), output::line(&entry.kind)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })?;
             Ok(0)
         }
-        Commands::Install { wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
+        Commands::Install { output, wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
             let session = session(root)?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
@@ -547,9 +639,11 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             if apk::is_apk(path)? && !build {
                 let apks: Vec<_> = std::iter::once(&wgt).chain(&splits).map(Into::into).collect();
-                print_json(&apk::install_apk(&session, &apks, sign_dir.as_deref(), confirm())?)?;
+                let result = apk::install_apk(&session, &apks, sign_dir.as_deref(), confirm())?;
+                output.print(&result, || output::android(&result.package, &result.label, &result.version, result.runtime_installed))?;
             } else if apk::is_apk(path)? {
-                print_json(&apk::install(&session, path, &atl, sign_dir.as_deref())?)?;
+                let result = apk::install(&session, path, &atl, sign_dir.as_deref())?;
+                output.print(&result, || output::android(&result.package, &result.package, "", result.atl.installed))?;
             } else {
                 let named = package_of_argument(Path::new(""), &wgt);
                 if !ssh_keys.is_empty() && named.as_ref().is_none_or(|package| package.name != "sshd") {
@@ -562,8 +656,15 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 };
                 let options = install::Options { sign_dir: sign_dir.as_deref(), autostart, confirm: confirm() };
                 match named {
-                    Some(package) => print_json(&install_named(&session, &package, &options, &ssh_keys)?)?,
-                    None => print_json(&install::install_or_ask(&session, path, &options, || root_session(session.host()))?)?,
+                    Some(package) => install_named(&session, &package, &options, &ssh_keys, output)?,
+                    None => {
+                        let result = install::install_or_ask(&session, path, &options, || root_session(session.host()))?;
+                        output.print(&result, || {
+                            let name = install::package_ids(path).map(|(id, _)| output::name(&id)).unwrap_or_else(|_| wgt.clone());
+                            let version = crate::setup::source::tpk_version(path).unwrap_or_default();
+                            output::installed(&name, &version)
+                        })?;
+                    }
                 }
             }
             Ok(0)
@@ -581,40 +682,53 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 let [package] = args.as_slice() else {
                     return Err(Error::message("log needs one package ID, or --kernel or --dlog"));
                 };
-                logs::app_log(&session, package, lines, follow)?;
+                logs::app_log(&session, &package_id(package), lines, follow)?;
             }
             Ok(0)
         }
-        Commands::Key { keys, out, root } => {
+        Commands::Key { output, keys, out, root } => {
             let session = rooted(root)?;
             let out = out.map(std::path::PathBuf::from).unwrap_or_else(|| crate::paths::cache_dir().join("key"));
-            print_json(&app::press_keys(&session, &keys, &out)?)?;
+            let result = app::press_keys(&session, &keys, &out)?;
+            output.print(&result, || {
+                let mut summary = format!("Sent {}", crate::setup::ui::count(result.keys as u64, "key"));
+                for file in &result.screenshots {
+                    summary.push_str(&format!("\n  Screenshot: {}", output::line(file)));
+                }
+                summary
+            })?;
             Ok(0)
         }
-        Commands::Screenshot { file, app, root } => {
+        Commands::Screenshot { output, file, app, root } => {
             let session = rooted(root)?;
             let file = file.map(std::path::PathBuf::from).unwrap_or_else(|| {
                 let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0);
                 crate::paths::cache_dir().join("screenshots").join(format!("{time}.png"))
             });
             let path = app::take_screenshot(&session, app.as_deref(), &file)?;
-            print_json(&json!({ "screenshot": path }))?;
+            output.print(&json!({ "screenshot": path }), || format!("Saved {}", output::line(&path)))?;
             Ok(0)
         }
-        Commands::Uninstall { package, root } => {
+        Commands::Uninstall { output, package, root } => {
+            let package = package_id(&package);
             let session = session(root)?;
+            if !prepare_uninstall(&session, &package, confirm())? {
+                eprintln!("Nothing was removed.");
+                return Ok(1);
+            }
             let result = install::uninstall(&session, &package)?;
-            print_json(&result)?;
+            output.print(&result, || format!("{} Removed {}", crate::setup::ui::success(), output::name(&package)))?;
             Ok(0)
         }
-        Commands::Run { target, installed, build, dev, seconds, keys, keep, out, nix_args, sign_dir, atl, root } => {
+        Commands::Run { output, target, installed, build, dev, seconds, keys, keep, out, nix_args, sign_dir, atl, root } => {
             let session = session(root)?;
+            let target = if installed { package_id(&target) } else { target };
             let out = out.unwrap_or_else(|| crate::paths::cache_dir().join("run").to_string_lossy().into_owned());
             let result =
                 app::run_app(&session, &target, sign_dir.as_deref(), (installed, build, dev), seconds, &keys, keep, &out, &nix_args, &atl)?;
-            print_json(&result)?;
-            let passed = app::run_passed(&result, keep);
-            Ok(if passed && result.error.is_none() { 0 } else { 1 })
+            let passed = app::run_passed(&result, keep) && result.error.is_none();
+            output.print(&result, || output::run(&result, passed, &out))?;
+            Ok(i32::from(!passed))
         }
     }
 }
@@ -677,6 +791,29 @@ mod tests {
         fs::write(folder.path().join("firewall"), "").unwrap();
         assert_eq!(package_of_argument(folder.path(), "launcher").unwrap().name, "launcher");
         assert!(package_of_argument(folder.path(), "firewall").is_none());
+    }
+
+    #[test]
+    fn a_tool_name_gives_its_package_id_and_an_id_stays() {
+        assert_eq!(package_id("ssh"), "io.github.tizenforge.sshd");
+        assert_eq!(package_id("usb-ethernet"), "io.github.tizenforge.addons.usb-ethernet");
+        for same in ["org.smarttube.stable", "smarttube", "atl@0.1.0"] {
+            assert_eq!(package_id(same), same);
+        }
+    }
+
+    #[test]
+    fn the_help_covers_every_command_and_fits_80_columns() {
+        use clap::CommandFactory;
+        let mut command = Args::command().term_width(80);
+        let index = command.render_help().to_string();
+        let names: Vec<String> = command.get_subcommands().map(|command| command.get_name().to_string()).collect();
+        // The last line of the index describes `help`.
+        for name in names.into_iter().filter(|name| name != "help") {
+            assert!(index.lines().any(|line| line.starts_with(&format!("  {name} "))), "{name}");
+            let help = command.find_subcommand_mut(&name).unwrap().render_help().to_string();
+            assert!(help.lines().chain(index.lines()).all(|line| line.chars().count() <= 80), "{help}");
+        }
     }
 
     #[test]

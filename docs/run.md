@@ -4,7 +4,12 @@
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge install launcher` installs the Launcher without root. In a terminal, it asks if the Launcher becomes your home screen. In a script, it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
-- `tizenforge uninstall <pkg>` uninstalls a package without a backup. Apps that TizenForge System installed on the TV and Firewall need `--root`.
+- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh`. Another app needs its package ID. Firewall, and each app that TizenForge System installed on the TV, need `--root`.
+  - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly.
+  - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it.
+  - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
+
+`log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](cli.md#output-contract) describes.
 
 These commands use only SDB. They need root only for the parts that [Root](#root-and-autostart) describes.
 
@@ -12,7 +17,7 @@ These commands use only SDB. They need root only for the parts that [Root](#root
 
 Android apps run on the TV through the Android Translation Layer (ATL). Each APK gets a wrapper TPK. Its package ID is the Android package name, for example `org.smarttube.stable`. All wrappers use the ATL runtime package `io.github.tizenforge.atl`. tizenforge finds an APK by its extension `.apk`. The file must be a ZIP file with `AndroidManifest.xml`, or tizenforge stops with an error.
 
-A wrapper has its APK as `shared/res/app/<package ID>.apk`, and tizenforge finds the Android apps on the TV by this file. `tizenforge install` prints the package ID in the field `package` of its JSON output.
+A wrapper has its APK as `shared/res/app/<package ID>.apk`, and tizenforge finds the Android apps on the TV by this file. `tizenforge install` prints the package ID, and with `--json` it is in the field `package`.
 
 `tizenforge install app.apk` makes the wrapper on the PC and installs it over SDB. This needs no root, no Nix and no other TizenForge package. For an app with split APKs, give the base APK first and then the splits. tizenforge does these steps:
 

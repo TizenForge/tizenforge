@@ -121,7 +121,7 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
 pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i32> {
     let session = Session::with_root(address.clone());
     check_link(&address, &session)?;
-    println!("The reset needs root on the TV. The root access is temporary, and tizenforge ends it after the reset.");
+    println!("The reset needs root access. It ends with the reset.");
     if !session.has_root()? {
         return Err(Error::message("tizenforge cannot get root on this TV, so it cannot reset it"));
     }
@@ -135,7 +135,11 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     let firewall_kept = keep.iter().any(|id| id == &format!("{PREFIX}firewall"));
     let wifi_held = !firewall_kept && !existing(&session, &[q(WIFI_LIST)])?.is_empty();
 
-    println!("tizenforge reset does these steps on the TV at {address}:");
+    if dry_run {
+        println!("Preview for the TV at {address}. This changes nothing.");
+        println!();
+    }
+    println!("The reset does these steps on the TV at {address}:");
     if current != SAMSUNG_HOME {
         println!("  - make Samsung Home ({SAMSUNG_HOME}) the Home app, in place of {current}");
     }
@@ -177,7 +181,8 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     let run = Run { host: &session, address: address.clone(), options: &options, record: Record::default(), keys: Vec::new() };
     let mut problems = Vec::new();
 
-    println!("[home] Samsung Home");
+    println!();
+    println!("Restoring Samsung Home");
     if current != SAMSUNG_HOME
         && let Err(error) = home_control(&session, &["set", SAMSUNG_HOME])
     {
@@ -190,7 +195,7 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         problems.push(error.to_string());
     }
 
-    println!("[packages]");
+    println!("Removing the packages");
     let mut order = Vec::new();
     if remove_wrappers {
         order.extend(removal_order(&wrappers));
@@ -204,18 +209,17 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
 
     // A kept firewall adds its chain again.
     if !firewall_kept {
-        println!("[firewall]");
+        println!("Removing the firewall rules");
         // The list stays also when the firewall was removed from the TV menu, which does not release the profiles.
         session.run(&release_wifi_script(), 30, false)?;
         let output = session.run(&firewall_script(), 60, false)?;
         problems.extend(output.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string));
     }
 
-    println!("[processes]");
     let left = processes(&session, &keep)?;
     if !left.is_empty() {
         let pids: Vec<&str> = left.iter().filter_map(|line| line.split_whitespace().next()).collect();
-        println!("      stop {} processes", pids.len());
+        println!("Stopping {}", format_args!("{} remaining {}", pids.len(), if pids.len() == 1 { "process" } else { "processes" }));
         session.run(&format!("kill {} 2> /dev/null; sleep 2; true", pids.join(" ")), 30, false)?;
     }
 
@@ -225,7 +229,7 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         problems.push(format!("the Home app is {home_now}, not {SAMSUNG_HOME}"));
     }
 
-    println!("[folders]");
+    println!("Removing the TizenForge folders");
     session.run(&format!("rm -rf {}; true", leftovers(&keep).join(" ")), 60, false)?;
 
     // The checks need the root session, so they run before its stop.
@@ -253,7 +257,7 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         problems.push(format!("{folder} remains"));
     }
 
-    println!("[session]");
+    println!("Ending the root session");
     if let Some(dir) = crate::session::stop_root(&address)? {
         let check = format!("rm -rf {0} 2> /dev/null; [ -e {0} ] && echo {0}; true", q(&dir));
         match session.run_sdk_output(&check, 60) {
@@ -280,10 +284,10 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         println!("Remove them with `tizenforge reset --apps` or `tizenforge uninstall <id>`.");
     }
     if problems.is_empty() {
-        println!("The TV is in the Samsung state: Samsung Home is the Home app, and no TizenForge package, rule or service remains.");
+        println!("{} The Home button opens Samsung Home, and no TizenForge package, rule or service remains.", super::ui::success());
         return Ok(0);
     }
-    println!("tizenforge could not undo these changes:");
+    println!("{} tizenforge could not undo these changes:", super::ui::failure());
     for problem in &problems {
         println!("  - {problem}");
     }

@@ -1,0 +1,37 @@
+TizenForge {version}  ·  Samsung TVs with Tizen
+
+{usage-heading} {usage}
+
+Your first Android app
+  tizenforge check              Test your TV without installing anything
+  tizenforge install app.apk    Add an app and keep Samsung Home
+
+Apps and Home
+  install      Install a file or a tool such as Launcher
+  uninstall    Remove an app or a tool
+  home         See or change what opens when you press Home
+  run          Build and start an app
+
+Setup and support
+  check        Test compatibility. Add --root to check root access
+  setup        Set up Launcher and services or undo setup (needs root)
+  reset        Remove all TizenForge changes (needs root)
+  report       Save a diagnostic report for an issue
+
+TV controls
+  power        Turn on the TV. Standby and restart need root
+  key          Send remote keys (needs root)
+  screenshot   Capture the screen (needs root)
+  ssh          Connect to TizenForge SSH on the TV (root shell)
+
+Developer tools
+  log          Read app or system logs (needs root)
+  exec         Run a shell command (needs root)
+  push         Copy files to the TV (needs root)
+  pull         Copy a file from the TV (needs root)
+  vconf        Read or change TV settings (needs root)
+  lock         Reserve the TV while a command runs
+
+{options}
+
+For command help, try 'tizenforge help install'.

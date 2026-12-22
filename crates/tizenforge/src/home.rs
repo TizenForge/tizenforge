@@ -146,14 +146,32 @@ pub fn offer(host: &dyn Host, app: &str, title: &str, ask: Option<Confirm>) -> R
             return Ok(());
         }
     };
-    if !ask(&format!("Use {title} as your home screen?"))? {
-        eprintln!("The home screen stays the same. To change it later:\n  {command}");
+    if !ask(&format!("Use {title} as your home screen? With no, it stays installed and Home does not change."))? {
+        eprintln!("Home did not change. To use {title} later:\n  {command}");
         return Ok(());
     }
     if choose(host, &state, app)?.is_none() {
         home_control(host, &["set", app])?;
     }
-    eprintln!("{title} is your home screen now. Press the Home key of the remote to open it.");
+    eprintln!("Home now opens {title}. To go back:\n  tizenforge home set {}", crate::setup::SAMSUNG_HOME);
+    Ok(())
+}
+
+/// Before the uninstall of a package that has the Home app, gives the Home button back to Samsung Home.
+pub fn leave(host: &dyn Host, package: &str) -> Result<()> {
+    let state = home_control(host, &["get"])?;
+    let home = state["home"].as_str().unwrap_or_default();
+    if !home.strip_prefix(package).is_some_and(|rest| rest.is_empty() || rest.starts_with('.')) {
+        return Ok(());
+    }
+    // System holds the remote controls while Startup is the Home app, and only setup and reset give them back.
+    if startup_of(&state).is_some() {
+        return Err(Error::message(
+            "Startup, an app of TizenForge System, is your Home app. Remove the full setup instead:\n  tizenforge setup --remove\nOr remove everything of TizenForge:\n  tizenforge reset",
+        ));
+    }
+    home_control(host, &["set", crate::setup::SAMSUNG_HOME])?;
+    eprintln!("Home opens Samsung Home again.");
     Ok(())
 }
 
@@ -271,6 +289,19 @@ mod tests {
         assert!(!offered("org.example.new", Some(never)));
         // Startup needs root, and this session has none.
         assert!(!offered("org.example.system.startup", Some(never)));
+    }
+
+    #[test]
+    fn an_uninstall_of_the_home_app_restores_samsung_home_first() {
+        let restores = |home: &str, package: &str| {
+            let output = format!(r#"{{"ok":true,"state":{{"home":"{home}"}}}}"#);
+            let host = MockHost { pushes: Default::default(), commands: Default::default(), output };
+            leave(&host, package).map(|()| host.commands.borrow().iter().any(|command| command.ends_with(" set com.samsung.tv.csfs")))
+        };
+        assert!(restores("org.example.launcher", "org.example.launcher").unwrap());
+        assert!(!restores("org.example.launcher2", "org.example.launcher").unwrap());
+        assert!(!restores("com.samsung.tv.csfs", "org.example.system").unwrap());
+        assert!(restores("org.example.system.startup", "org.example.system").unwrap_err().to_string().contains("setup --remove"));
     }
 
     #[test]

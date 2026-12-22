@@ -475,7 +475,11 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
         Err(error) => error,
     };
     if !pkgmgr_has(host, package)? {
-        return Err(error);
+        let similar = similar_packages(host, package)?;
+        if similar.is_empty() {
+            return Err(error);
+        }
+        return Err(Error::message(format!("{error}. Similar packages on the TV:\n  {}", similar.join("\n  "))));
     }
     if !root {
         return Err(Error::message(format!("{error}\nTizenForge can remove this package with root:\n  {}", again(&["--root"]))));
@@ -502,6 +506,13 @@ pub(crate) fn release_wifi_script() -> String {
         list = q(WIFI_LIST),
         old = q(&old)
     )
+}
+
+/// The installed packages with an ID that contains the text, for a user who types `smarttube`.
+fn similar_packages(host: &dyn Host, text: &str) -> Result<Vec<String>> {
+    let sql = format!("select package from package_info where package like {} order by package limit 5", sql_literal(&format!("%{text}%")));
+    let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
+    Ok(out.lines().map(str::trim).filter(|line| crate::validate::valid_id(line)).map(str::to_string).collect())
 }
 
 fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
