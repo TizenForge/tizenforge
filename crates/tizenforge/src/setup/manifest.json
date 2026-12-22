@@ -7,7 +7,7 @@
       "id": "io.github.tizenforge.system",
       "root": true,
       "repo": "system",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": false
     },
     {
@@ -15,7 +15,7 @@
       "title": "TizenForge Launcher",
       "id": "io.github.tizenforge.launcher",
       "repo": "launcher",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": false
     },
     {
@@ -24,7 +24,7 @@
       "id": "io.github.tizenforge.firewall",
       "root": true,
       "repo": "firewall",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
       "about": "only the apps that you allow get network access"
     },
@@ -34,9 +34,9 @@
       "id": "io.github.tizenforge.sshd",
       "root": true,
       "repo": "sshd",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
-      "about": "root shell and file access from your PC, only with your public keys"
+      "about": "root shell and file access from your PC, with keys and no password"
     },
     {
       "name": "python3",

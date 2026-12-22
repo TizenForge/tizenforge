@@ -178,7 +178,7 @@
           };
           tizenforge-home-control-tests = loader.packages.${system}.rustc-cross.rustPlatform.buildRustPackage {
             pname = "tizenforge-home-control-tests";
-            version = "0.1.0";
+            version = "0.2.0";
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
