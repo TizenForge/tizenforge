@@ -269,9 +269,15 @@ fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -
             true
         }
         RuntimeStep::Offer => match confirm {
-            Some(ask) => ask(&format!("The TV has the Android runtime {tv}. Install the version {}?", package.version))?,
+            Some(ask) => ask(&format!(
+                "The TV has the Android runtime {tv}. Install the version {}? You can go back with `tizenforge install atl@{tv}`.",
+                package.version
+            ))?,
             None => {
-                eprintln!("tizenforge: the TV keeps the Android runtime {tv}. The version {} is available", package.version);
+                eprintln!(
+                    "tizenforge: the TV keeps the Android runtime {tv}. To install the version {}, run `tizenforge install atl`",
+                    package.version
+                );
                 false
             }
         },

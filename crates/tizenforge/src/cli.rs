@@ -97,7 +97,7 @@ pub enum Commands {
     Install {
         #[command(flatten)]
         root: Root,
-        /// A .wgt, .tpk or .apk file, or the name of a TizenForge package, for example ssh or firewall
+        /// A .wgt, .tpk or .apk file, or the name of a TizenForge package, for example ssh, firewall, or atl@0.1.0 for one release
         wgt: String,
         /// Turn on the start of the services of the package with the TV, without a question
         #[arg(long, requires = "root", conflicts_with = "no_autostart")]
@@ -327,10 +327,18 @@ fn tv_host() -> Result<String> {
     Ok(host)
 }
 
-/// The TizenForge package with this name, for example `ssh`.
-fn named_package(name: &str) -> Option<&'static Package> {
-    let name = if name == "ssh" { "sshd" } else { name };
-    manifest::find(name).ok()
+/// The TizenForge package with this name, for example `ssh`, or `atl@0.1.0` for one release.
+fn named_package(name: &str) -> Option<Package> {
+    let (name, version) = name.split_once('@').map_or((name, None), |(name, version)| (name, Some(version)));
+    let mut package = manifest::find(if name == "ssh" { "sshd" } else { name }).ok()?.clone();
+    if let Some(version) = version {
+        // The version is a part of the download address and of a folder name.
+        if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')) {
+            return None;
+        }
+        package.version = version.into();
+    }
+    Some(package)
 }
 
 /// Downloads and installs one TizenForge package.
@@ -500,7 +508,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 print_json(&apk::install(&session, path, &atl, sign_dir.as_deref())?)?;
             } else {
                 let named = if path.exists() { None } else { named_package(&wgt) };
-                if !ssh_keys.is_empty() && named.is_none_or(|package| package.name != "sshd") {
+                if !ssh_keys.is_empty() && named.as_ref().is_none_or(|package| package.name != "sshd") {
                     return Err(Error::message("--ssh-key needs `tizenforge install ssh`"));
                 }
                 let autostart = match (autostart, no_autostart) {
@@ -510,7 +518,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 };
                 let options = install::Options { sign_dir: sign_dir.as_deref(), autostart, confirm: confirm() };
                 match named {
-                    Some(package) => print_json(&install_named(&session, package, &options, &ssh_keys)?)?,
+                    Some(package) => print_json(&install_named(&session, &package, &options, &ssh_keys)?)?,
                     None => print_json(&install::install(&session, path, &options)?)?,
                 }
             }
@@ -613,6 +621,9 @@ mod tests {
         assert_eq!(named_package("ssh").unwrap().id, "io.github.tizenforge.sshd");
         assert_eq!(named_package("firewall").unwrap().id, "io.github.tizenforge.firewall");
         assert!(named_package("missing.tpk").is_none());
+        let old = named_package("atl@0.1.0").unwrap();
+        assert!(old.release_url("TizenForge", &old.asset()).ends_with("/v0.1.0/io.github.tizenforge.atl.tpk"));
+        assert!(named_package("atl@").is_none() && named_package("atl@../x").is_none());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Run and install apps
 
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
-- `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`.
+- `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge run <target>` builds, installs and starts an app, and prints its log, its exit code and its screenshots.
 - `tizenforge uninstall <pkg>` uninstalls a package without a backup. Apps that TizenForge System installed on the TV and Firewall need `--root`.
 
@@ -17,7 +17,7 @@ A wrapper has its APK as `shared/res/app/<package ID>.apk`, and tizenforge finds
 
 1. It verifies the signature of the APK, and reads the installed apps and the free space of the TV.
 2. It applies the same rules as TizenForge System. It refuses an APK without code for 32-bit ARM, an older version than the installed one, and an APK with another signer.
-3. It installs the ATL runtime from the release when the TV has none. When the TV has an older version, it asks. It keeps an equal or newer version, so a build of a developer stays.
+3. It installs the ATL runtime from the release when the TV has none. When the TV has an older version, it asks. It keeps an equal or newer version, so a build of a developer stays. `tizenforge install atl@<version>` goes back to an older version.
 4. It builds and signs the wrapper, and installs it.
 
 `tizenforge run` then starts the app. With `--root`, it also reads its logs, which include `art.log`.
