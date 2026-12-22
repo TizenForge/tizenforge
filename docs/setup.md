@@ -27,7 +27,7 @@ Without an address, tizenforge uses `TV_HOST`, then the address that setup saved
 Setup has three parts:
 
 1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and gets root (`root`). The root session starts in memory. It installs nothing, and a restart of the TV removes it. When the connection fails, setup names the cause and the fix. Then you can try again or type another address. See [Connection problems](#connection-problems).
-   Before it uses root, setup does the checks of `tizenforge check`. They need no root and install nothing. They test the commands and the upload over SDB, the TV version, the installer, .NET, the free space, the clock, the screen, and if the system and graphics libraries are there for 32-bit ARM. An unknown firmware, a wrong clock and standby only give a warning. They also run a small Rust library through the .NET host as the SDK user. The ELF loader line opens the system libraries and finds the functions that TizenForge uses. The Switch host line names the .NET host of the root switch and shows if its Smack label is `_`. In a terminal, each line has a mark, and a problem also shows how to correct it. In a pipe, each line starts with a word, for example "passed". In `tizenforge check`, the line for root says "not checked", because the checks do not start a root session. Setup does not show this line. `tizenforge check --root` tests the root session too. When only root fails, the result says that Android apps work, and the exit code is 1. Setup tries root in the next step. The checks do not test the certificate, because only an install shows if the TV accepts it.
+   Before it uses root, setup does the checks of `tizenforge check`. They need no root and install nothing. They test the commands and the upload over SDB, the TV version, the installer, .NET, the free space, the clock, the screen and the libraries that TizenForge uses. An unknown firmware, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
 2. It asks for the optional packages. Then it shows all steps and asks before it starts.
 3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
 
@@ -120,8 +120,9 @@ By default, setup downloads the `<package id>.tpk` files of the GitHub release o
 - `--from-source` builds each package from its pinned flake. This needs Nix.
 - `--flake NAME=REF` builds one package from a flake, for example `--flake launcher=path:../launcher`.
 
-The SSH tools come from the release of TizenForge SSH, and `--from-source` builds them from its flake.
 - `--packages FOLDER` installs the `<package id>.tpk` files of a folder. tizenforge signs an unsigned file with `tizenforge-sign`, so an unsigned file needs the Nix package of tizenforge. The release binary installs only signed files.
+
+The SSH tools come from the release of TizenForge SSH, and `--from-source` builds them from its flake.
 
 Setup installs a package again only when the version on the TV is different.
 
@@ -132,7 +133,7 @@ When the connection fails, setup names the cause:
 - No answer on port 26101: the TV is off, the address is wrong, or Developer Mode is off. Turn on Developer Mode as above.
 - The TV refuses the connection: Developer Mode is on, but the TV does not allow this PC. Enter the IP address of this PC as Host PC IP. Some apps set it to `127.0.0.1` or to another PC. Then restart the TV.
 - The TV answers, but it ends the SDB connection: another program or PC uses SDB, or the TV does not allow this PC. The TV allows only one SDB connection. Close Tizen Studio and other SDB programs, and run `sdb kill-server`.
-- With a right-to-left menu language, the TV can keep the Host PC IP in the reverse order, for example `2.1.168.192` for `192.0.2.2`. Set the menu language to English, and enter the address again.
+- With a right-to-left menu language, the TV can keep the Host PC IP in the reverse order, for example `2.2.0.192` for `192.0.2.2`. Set the menu language to English, and enter the address again.
 
 After a change of the Developer Mode settings, the TV needs a restart. Standby is not a restart.
 

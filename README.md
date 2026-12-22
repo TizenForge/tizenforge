@@ -14,15 +14,15 @@ Install an Android app from your Linux PC and open it with your Samsung TV remot
 
 You need a Linux PC (x86_64 or aarch64) and a Samsung TV with Tizen on the same network. We tested one TV, the Samsung S90C with Tizen 7.0.
 
-**These instructions describe the development version.** The [0.1.0 release](https://github.com/TizenForge/tizenforge/releases/tag/v0.1.0) predates the new check and install prompts. Use the README for your version. To use this checkout, [build with Nix](docs/build.md) and run the tool from its build directory.
+Download the tool and make it executable. For an ARM PC, replace `x86_64` with `aarch64`.
 
 ```sh
-nix build
-cd result/bin
-./tizenforge --help
+curl -L -o tizenforge https://github.com/TizenForge/tizenforge/releases/latest/download/tizenforge-x86_64-linux
+chmod +x tizenforge
+./tizenforge --version
 ```
 
-If you already have a compatible binary, run the examples in the directory that contains it. Give the full path to any APK stored elsewhere.
+The examples run the tool from this folder. Other guides write `tizenforge`, so put the file in a folder on your `PATH`, for example `~/.local/bin`. [Build and test](docs/build.md) shows how to build the tool from source.
 
 ## Check your TV
 
