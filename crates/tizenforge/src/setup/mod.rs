@@ -512,7 +512,7 @@ impl Run<'_> {
 
     fn rollback(&mut self) -> Result<()> {
         println!("Undoing the changes of setup");
-        for index in self.record.open_changes() {
+        for index in self.record.changes_to_revert() {
             self.revert(index)?;
         }
         Ok(())
@@ -968,8 +968,17 @@ fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
 /// `tizenforge setup --remove`: reverts the changes of setup and sets Samsung Home.
 pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i32> {
     let session = Session::with_root(address.clone());
-    let record = Record::load(&address)?.unwrap_or_default();
-    let open = record.open_changes();
+    let mut record = Record::load(&address)?.unwrap_or_default();
+    // The removal ends with Samsung Home, so it does not go back to another Home app first.
+    for entry in &mut record.steps {
+        if let Some(Change::Home { previous, cold_boot, .. }) = &mut entry.change
+            && previous != SAMSUNG_HOME
+        {
+            *previous = SAMSUNG_HOME.to_string();
+            *cold_boot = None;
+        }
+    }
+    let open = record.changes_to_revert();
     let extra: Vec<&Package> = if all { manifest().packages.iter().rev().collect() } else { Vec::new() };
     if dry_run {
         println!("Preview for the TV at {address}. This changes nothing.");
@@ -981,9 +990,7 @@ pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i3
         let what = match entry.change.as_ref().expect("open change") {
             Change::Package { id, previous: None, .. } => format!("uninstall {id}"),
             Change::Package { id, previous: Some(previous), .. } => format!("keep {id}, because version {previous} was there before setup"),
-            Change::Home { previous, .. } => {
-                format!("set the Home app back to {}", if previous.is_empty() { SAMSUNG_HOME } else { previous })
-            }
+            Change::Home { .. } => continue,
             Change::Keys { file } => format!("remove {file} with TizenForge SSH"),
         };
         println!("  - {what}");

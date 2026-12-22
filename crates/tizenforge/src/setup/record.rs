@@ -131,6 +131,21 @@ impl Record {
         }
         open
     }
+
+    /// The open changes that a revert needs, the newest first. After an update by setup, only the oldest change of
+    /// a package tells if the package was there before setup.
+    pub fn changes_to_revert(&self) -> Vec<usize> {
+        let open = self.open_changes();
+        let package = |index: usize| match &self.steps[index].change {
+            Some(Change::Package { id, .. }) => Some(id),
+            _ => None,
+        };
+        let keep = |position: usize| {
+            let id = package(open[position]);
+            id.is_none() || !open[position + 1..].iter().any(|older| package(*older) == id)
+        };
+        (0..open.len()).filter(|position| keep(*position)).map(|position| open[position]).collect()
+    }
 }
 
 #[cfg(test)]
@@ -154,6 +169,18 @@ mod tests {
         record.push(entry("startup", State::Failed, package("a.startup")));
         record.push(entry("launcher", State::Reverted, None));
         assert_eq!(record.open_changes(), vec![3, 1]);
+    }
+
+    #[test]
+    fn an_update_by_setup_does_not_keep_the_package() {
+        let update = |id: &str| Some(Change::Package { id: id.into(), version: "0.2.0".into(), previous: Some("0.1.0".into()) });
+        let mut record = Record::default();
+        record.push(entry("system", State::Done, package("a.system")));
+        record.push(entry("launcher", State::Done, update("a.launcher")));
+        record.push(entry("system", State::Done, update("a.system")));
+        assert_eq!(record.changes_to_revert(), vec![1, 0]);
+        record.push(entry("system", State::Reverted, None));
+        assert_eq!(record.changes_to_revert(), vec![1]);
     }
 
     #[test]

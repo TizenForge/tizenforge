@@ -1,6 +1,6 @@
 # Set up a TV
 
-`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` restores the previous Home app and removes what setup installed. `tizenforge reset` removes every TizenForge change, also without a setup record.
+`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` makes Samsung Home the Home app again and removes what setup installed. `tizenforge reset` removes every TizenForge change, also without a setup record.
 
 The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2`. Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
 
@@ -81,10 +81,10 @@ tizenforge setup --remove
 tizenforge setup --remove --all
 ```
 
-`--remove` reverts the changes of setup, the newest first, and restores the previous Home app when available.
+`--remove` reverts the changes of setup, the newest first.
 
 - It uninstalls each package that setup installed. A package that was installed before setup stays installed.
-- It sets the Home app back to the app before setup, or to Samsung Home when that app is gone.
+- It makes Samsung Home the Home app, also when another app was the Home app before setup.
 
 `--all` also uninstalls the TizenForge packages of the setup list that setup did not install. It asks first, because the removal deletes the data of these apps. `--yes` confirms without a question. `--dry-run` shows the steps.
 
