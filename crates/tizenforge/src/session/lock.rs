@@ -31,7 +31,12 @@ pub fn exclusive() -> Result<Guard> {
         return Ok(Guard { _lock: None, tracked: false });
     }
     let lock = tizenforge_sdb::lock_host(|path| match lock_holder(path) {
-        Some((pid, command)) => eprintln!("tizenforge: waiting for the SDB lock held by PID {pid} ({command})"),
+        Some((pid, command)) => {
+            // A script with long paths would fill the terminal.
+            let short: String = command.chars().take(60).collect();
+            let more = if short.len() < command.len() { "…" } else { "" };
+            eprintln!("tizenforge: waiting for the SDB lock held by PID {pid} ({short}{more})")
+        }
         None => eprintln!("tizenforge: waiting for the SDB lock held by another process"),
     })
     .map_err(|error| Error::message(error.to_string()))?;

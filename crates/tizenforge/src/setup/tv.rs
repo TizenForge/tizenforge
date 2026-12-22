@@ -187,10 +187,8 @@ mod tests {
 
     #[test]
     fn a_closed_port_is_a_refusal() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        // A free port from the system can go to a parallel test, and port 1 cannot.
+        let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
         assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
         assert_eq!(probe("not a host name", || true), Link::BadAddress);
         assert!(advice(Link::SdbRefused, "192.0.2.50", Some("192.0.2.10")).contains("must be 192.0.2.10"));

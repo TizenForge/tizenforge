@@ -421,14 +421,13 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             crate::setup::check_link(&address, &session)?;
             crate::config::save_host(&address)?;
             let findings = check::run_with_root(&session, root.root);
-            println!("The TV at {address} accepts this PC.");
-            for finding in &findings {
-                println!("{}", finding.line());
-            }
+            println!("Checked the TV at {address}:");
+            println!();
+            check::print(&findings);
             println!();
             println!("{}", check::summary(&findings));
             if check::android_works(&findings) {
-                println!("To install an Android app, run `tizenforge install app.apk`.");
+                println!("Install an Android app with `tizenforge install app.apk`.");
             }
             Ok(i32::from(check::require(&findings).is_err()))
         }

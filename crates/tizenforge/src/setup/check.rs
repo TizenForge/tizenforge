@@ -7,6 +7,7 @@ use crate::paths::{PARSER_DB, SDK_TMP};
 use crate::session::{Host, quote as q};
 use rand_core::{OsRng, RngCore};
 use std::collections::HashMap;
+use std::io::IsTerminal;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The space for the ATL runtime, its package file and one app.
@@ -66,6 +67,52 @@ impl Finding {
         };
         format!("{:<11}  {:<13} {}", status, self.name, self.text)
     }
+
+    /// What the check tests, and what the user can do when it does not pass.
+    fn help(&self) -> (&'static str, &'static str) {
+        const REPORT: &str = "Run `tizenforge report` and open an issue with the file";
+        const RESTART: &str = "Restart the TV with a long press of the power button, then try again";
+        match self.name {
+            "Commands" => ("Run a command", RESTART),
+            "Upload" => ("Upload a file", RESTART),
+            "Installer" => ("App installer", RESTART),
+            "TV" => ("Firmware", "It can still work. Send us the result with `tizenforge report`"),
+            ".NET" => (".NET runtime", REPORT),
+            "Space" => ("Free space", "Uninstall apps that you do not use"),
+            "Clock" => ("Date and time", "Set the date and the time in the settings of the TV"),
+            "Screen" => ("Screen", "Turn the TV on with the remote"),
+            "Libraries" => ("System libraries", REPORT),
+            "Graphics" => ("Graphics", REPORT),
+            "Installed" => ("Package database", REPORT),
+            "Switch host" => ("Root helper", "Only root can fail because of this. Test it with `tizenforge check --root`"),
+            "ELF loader" => ("Rust programs", REPORT),
+            ROOT => ("Root access", RESTART),
+            name => (name, REPORT),
+        }
+    }
+
+    /// The lines for a person: a mark, what is tested and the detail. A problem also has its fix.
+    fn marked(&self, color: bool) -> String {
+        let paint = |code: u8, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
+        let (title, fix) = self.help();
+        let title = format!("{title:<17}");
+        let (mark, code) = match self.status {
+            Status::Passed => return format!("  {} {title} {}", paint(32, "✓"), paint(2, &self.text)),
+            Status::NotChecked => return paint(2, &format!("  - {title} {}", self.text)),
+            Status::Warning => ("!", 33),
+            Status::Failed => ("✗", 31),
+        };
+        format!("  {} {} {}\n    {:<17} {} {fix}", paint(code, mark), paint(code, &title), self.text, "", paint(2, "→"))
+    }
+}
+
+/// Prints the checks: marks and fixes in a terminal, and one plain line for each check in a pipe or a file.
+pub fn print(findings: &[Finding]) {
+    let terminal = std::io::stdout().is_terminal();
+    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    for finding in findings {
+        println!("{}", if terminal { finding.marked(color) } else { finding.line() });
+    }
 }
 
 /// The first failed check as an error.
@@ -85,14 +132,16 @@ pub fn android_works(findings: &[Finding]) -> bool {
 pub fn summary(findings: &[Finding]) -> String {
     let has = |status: Status| findings.iter().any(|finding| finding.status == status);
     if !android_works(findings) {
-        return "Not supported: TizenForge does not work on this TV.".into();
+        let failed: Vec<&str> =
+            findings.iter().filter(|finding| finding.status == Status::Failed).map(|finding| finding.help().0).collect();
+        return format!("Not supported: TizenForge does not work on this TV. Failed: {}.", failed.join(", "));
     }
     let result = match (has(Status::Failed), has(Status::Warning)) {
         (true, _) => "Ready, but the root session did not start. Android apps work. SSH, Firewall and the full setup do not.",
         (false, true) => "Ready, with warnings.",
         (false, false) => "Ready.",
     };
-    let open = findings.iter().filter(|finding| finding.status == Status::NotChecked).map(|finding| finding.name);
+    let open = findings.iter().filter(|finding| finding.status == Status::NotChecked).map(|finding| finding.help().0);
     let open: Vec<&str> = std::iter::once("certificate").chain(open).collect();
     format!("{result} Not tested: {}.", open.join(", "))
 }
@@ -131,7 +180,7 @@ fn library_problem(name: &str, facts: &HashMap<&str, &str>) -> Option<String> {
 fn libraries(name: &'static str, list: &[&str], facts: &HashMap<&str, &str>) -> Finding {
     let problems: Vec<String> = list.iter().filter_map(|library| library_problem(library, facts)).collect();
     if problems.is_empty() {
-        Finding::new(name, Status::Passed, format!("{} system libraries are there", list.len()))
+        Finding::new(name, Status::Passed, format!("{} libraries found", list.len()))
     } else {
         Finding::new(name, Status::Failed, problems.join(", "))
     }
@@ -141,7 +190,7 @@ fn libraries(name: &'static str, list: &[&str], facts: &HashMap<&str, &str>) -> 
 fn switch_host(facts: &HashMap<&str, &str>) -> Finding {
     if facts.contains_key("host.corerun") {
         match facts.get("host.corerun-label").copied().unwrap_or("") {
-            "_" => Finding::new("Switch host", Status::Passed, "the switch uses corerun with the Smack floor label _"),
+            "_" => Finding::new("Switch host", Status::Passed, "corerun, label _"),
             "" => Finding::new("Switch host", Status::Warning, "the switch uses corerun, but the TV does not show its Smack label"),
             label => Finding::new(
                 "Switch host",
@@ -179,7 +228,7 @@ fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
     let free = facts.get("free").and_then(|value| value.parse::<u64>().ok()).map(|blocks| blocks * 1024);
     let needed = if android { ANDROID_SPACE } else { PACKAGE_SPACE };
     findings.push(match free {
-        Some(free) if free >= ANDROID_SPACE => Finding::new("Space", Status::Passed, format!("{} MB are free", free >> 20)),
+        Some(free) if free >= ANDROID_SPACE => Finding::new("Space", Status::Passed, format!("{} MB free", free >> 20)),
         Some(free) if free >= PACKAGE_SPACE && !android => {
             Finding::new("Space", Status::Warning, format!("{} MB are free. Android apps need {} MB", free >> 20, ANDROID_SPACE >> 20))
         }
@@ -187,11 +236,11 @@ fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
         None => Finding::new("Space", Status::Warning, "the TV does not tell its free space"),
     });
     findings.push(match facts.get("time").and_then(|value| value.parse::<u64>().ok()) {
-        Some(time) if time.abs_diff(now) <= CLOCK_LIMIT => Finding::new("Clock", Status::Passed, "the date is correct"),
+        Some(time) if time.abs_diff(now) <= CLOCK_LIMIT => Finding::new("Clock", Status::Passed, "correct"),
         _ => Finding::new("Clock", Status::Warning, "the date of the TV is wrong, so downloads and logins of apps can fail"),
     });
     findings.push(match facts.get("screen") {
-        Some(&"1") => Finding::new("Screen", Status::Passed, "the TV is on"),
+        Some(&"1") => Finding::new("Screen", Status::Passed, "on"),
         _ => Finding::new("Screen", Status::Warning, "the TV is in standby, so an app starts but shows no picture"),
     });
     findings.push(libraries("Libraries", LIBRARIES, &facts));
@@ -202,9 +251,8 @@ fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
         graphics
     });
     findings.push(if facts.contains_key("database") {
-        let packages: Vec<&str> = pairs.iter().filter(|(key, _)| *key == "package").map(|(_, value)| *value).collect();
-        let text = if packages.is_empty() { "no TizenForge package".to_string() } else { packages.join(", ") };
-        Finding::new("Installed", Status::Passed, text)
+        let packages = pairs.iter().filter(|(key, _)| *key == "package").count();
+        Finding::new("Installed", Status::Passed, super::ui::count(packages as u64, "TizenForge package"))
     } else {
         Finding::new("Installed", Status::Failed, "the package database is not readable")
     });
@@ -228,7 +276,7 @@ fn upload(host: &dyn Host) -> Finding {
 
 fn upload_result(text: &str, data: &str, remote: &str) -> Finding {
     match text.trim().strip_prefix(data).map(str::trim) {
-        Some("gone") => Finding::new("Upload", Status::Passed, "a file arrives unchanged, and the TV deletes it"),
+        Some("gone") => Finding::new("Upload", Status::Passed, "arrives unchanged"),
         Some(_) => Finding::new("Upload", Status::Warning, format!("the TV did not delete the test file {remote}")),
         None => Finding::new("Upload", Status::Failed, "a file did not arrive unchanged"),
     }
@@ -236,7 +284,7 @@ fn upload_result(text: &str, data: &str, remote: &str) -> Finding {
 
 fn installer(host: &dyn Host) -> Finding {
     match host.sdb_service("appcmd:appinfo:tizenforge.check", 30) {
-        Ok(text) if text.contains("appcmd_exitcode") => Finding::new("Installer", Status::Passed, "the app service answers"),
+        Ok(text) if text.contains("appcmd_exitcode") => Finding::new("Installer", Status::Passed, "answers"),
         Ok(_) => Finding::new("Installer", Status::Failed, "the app service of the TV gives no answer"),
         Err(error) => Finding::new("Installer", Status::Failed, error.to_string()),
     }
@@ -266,9 +314,7 @@ pub fn run_with_root(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
 fn run_for(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     match host.read("echo tizenforge-$((40 + 2))") {
-        Ok(text) if text.trim() == "tizenforge-42" => {
-            findings.push(Finding::new("Commands", Status::Passed, "the TV runs commands over SDB"))
-        }
+        Ok(text) if text.trim() == "tizenforge-42" => findings.push(Finding::new("Commands", Status::Passed, "runs over SDB")),
         Ok(_) => findings.push(Finding::new("Commands", Status::Failed, "the TV gives no output for a command")),
         Err(error) => findings.push(Finding::new("Commands", Status::Failed, error.to_string())),
     }
@@ -279,7 +325,7 @@ fn run_for(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding>
     findings.push(tv::read_info(host).map_or_else(|error| Finding::new("TV", Status::Failed, error.to_string()), |info| firmware(&info)));
     findings.push(installer(host));
     findings.push(match crate::home::detect_runtime(host) {
-        Ok(_) => Finding::new(".NET", Status::Passed, "the TV has a supported runtime"),
+        Ok(_) => Finding::new(".NET", Status::Passed, "supported"),
         Err(error) => Finding::new(".NET", Status::Failed, error.to_string()),
     });
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
@@ -297,11 +343,7 @@ fn elf_loader(host: &dyn Host) -> Finding {
         Ok(state) => {
             let libraries = state.get("libraries").and_then(serde_json::Value::as_u64).unwrap_or(0);
             let symbols = state.get("symbols").and_then(serde_json::Value::as_u64).unwrap_or(0);
-            Finding::new(
-                "ELF loader",
-                Status::Passed,
-                format!("a Rust library runs through the .NET host, and opens {libraries} system libraries with {symbols} functions"),
-            )
+            Finding::new("ELF loader", Status::Passed, format!("{libraries} libraries, {symbols} functions"))
         }
         Err(error) => Finding::new("ELF loader", Status::Failed, error.to_string()),
     }
@@ -310,11 +352,9 @@ fn elf_loader(host: &dyn Host) -> Finding {
 // A check without `--root` must not start a root session.
 fn root(host: &dyn Host, requested: bool) -> Finding {
     match host.has_root() {
-        Ok(true) => Finding::new(ROOT, Status::Passed, "the root session works"),
+        Ok(true) => Finding::new(ROOT, Status::Passed, "works"),
         Ok(false) if requested => Finding::new(ROOT, Status::Failed, "the root session did not start. The TV can need another root method"),
-        Ok(false) => {
-            Finding::new(ROOT, Status::NotChecked, "only SSH, Firewall and the full setup need root. They try it before the download")
-        }
+        Ok(false) => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
         Err(error) if requested => Finding::new(ROOT, Status::Failed, error.to_string()),
         Err(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
     }
@@ -399,7 +439,7 @@ mod tests {
     fn elf_loader_passes_or_fails_with_the_helper_answer() {
         let finding = elf_loader(&MockHost::default());
         assert_eq!(finding.status, Status::Passed, "{finding:?}");
-        assert!(finding.text.contains("18 system libraries"), "{}", finding.text);
+        assert!(finding.text.contains("18 libraries"), "{}", finding.text);
         let host = MockHost { home: Err("a library is not readable"), ..Default::default() };
         let finding = elf_loader(&host);
         assert_eq!(finding.status, Status::Failed);
@@ -459,7 +499,7 @@ mod tests {
         assert!(findings.iter().all(|finding| finding.status == Status::Passed), "{findings:?}");
         assert!(require(&[Finding::new("Root", Status::NotChecked, "")]).is_ok());
         assert!(require(&findings).is_ok());
-        assert!(findings.iter().any(|finding| finding.text.contains("io.github.tizenforge.atl 0.1.0")));
+        assert!(findings.iter().any(|finding| finding.text.contains("1 TizenForge package")));
     }
 
     #[test]
@@ -499,11 +539,20 @@ mod tests {
     #[test]
     fn the_summary_names_what_is_not_tested() {
         let mut findings = vec![Finding::new("Clock", Status::Passed, ""), Finding::new("Root", Status::NotChecked, "")];
-        assert_eq!(summary(&findings), "Ready. Not tested: certificate, Root.");
+        assert_eq!(summary(&findings), "Ready. Not tested: certificate, Root access.");
         findings.push(Finding::new("Screen", Status::Warning, ""));
         assert!(summary(&findings).starts_with("Ready, with warnings."));
         findings.push(Finding::new("Space", Status::Failed, ""));
-        assert!(summary(&findings).starts_with("Not supported"));
+        assert!(summary(&findings).ends_with("Failed: Free space."));
+    }
+
+    #[test]
+    fn only_a_problem_shows_its_fix() {
+        let finding = |status| Finding::new("Space", status, "80 MB free");
+        assert_eq!(finding(Status::Passed).marked(false), "  ✓ Free space        80 MB free");
+        assert!(finding(Status::Passed).marked(true).contains("\x1b[32m✓\x1b[0m"));
+        let failed = finding(Status::Failed).marked(false);
+        assert!(failed.starts_with("  ✗ Free space        80 MB free\n") && failed.contains("→ Uninstall apps"), "{failed}");
     }
 
     #[test]

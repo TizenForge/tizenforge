@@ -856,9 +856,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     crate::config::save_host(&address)?;
     println!("Checking the TV. This installs nothing.");
     let findings = check::run(&Session::new(address.clone()));
-    for finding in &findings {
-        println!("  {}", finding.line());
-    }
+    check::print(&findings);
     check::require(&findings)?;
     println!("Setup needs root on the TV. The root access is temporary, and a restart of the TV ends it.");
     let session = Session::with_root(address.clone());
