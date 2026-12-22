@@ -24,6 +24,9 @@ pub struct Package {
     /// The tag of the release without the `v`. The `.tpk` file can have another version.
     pub version: String,
     pub optional: bool,
+    /// An optional package that only `--with` selects. The question of setup does not offer it.
+    #[serde(default)]
+    pub addon: bool,
     /// The flake package of the repository, when it is not `default`.
     #[serde(default)]
     pub attr: Option<String>,

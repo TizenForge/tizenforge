@@ -693,7 +693,7 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
         return Ok(selected);
     }
     let offered: Vec<&Package> =
-        manifest().packages.iter().filter(|package| package.optional && !selected.contains(&package.name)).collect();
+        manifest().packages.iter().filter(|package| package.optional && !package.addon && !selected.contains(&package.name)).collect();
     if !offered.is_empty() {
         let added = ui::select(&offered, &selected)?;
         selected.extend(added);

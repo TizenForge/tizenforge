@@ -30,7 +30,7 @@ The third part has these steps, in this order:
 
 1. `system`, `launcher`: install TizenForge System and Launcher.
 2. `home`: make Startup the Home app. Startup opens the Launcher.
-3. The optional packages that you select: `firewall`, `sshd` with `ssh-keys`, `python3`, `strace`, `hdmi`, `usb-ethernet`, `atl` and `retro`.
+3. The optional packages that you select: `firewall`, `sshd` with `ssh-keys`, `python3`, `strace`, `atl` and `retro`.
 
 For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup adds it. `--with firewall,sshd` selects packages without a question, and `--with none` selects no more packages.
 
@@ -42,9 +42,10 @@ These are the optional packages:
 - `sshd` is TizenForge SSH, an SSH server with SFTP on port 22. Setup offers to copy the public keys of `~/.ssh` to the TV: `id_ed25519.pub`, `id_ecdsa.pub` and `id_rsa.pub`, or else the first `*.pub` file. `--ssh-key FILE` gives other key files, also in a later run. Then `tizenforge ssh` logs in at once, and `tizenforge ssh <command>` runs a command.
 - `python3` adds Python 3 with pip to TizenForge SSH. It needs `sshd`.
 - `strace` adds strace to TizenForge SSH. It needs `sshd`.
-- `hdmi` and `usb-ethernet` are the [add-ons](https://github.com/TizenForge/addons) HDMI Passthrough and USB Ethernet. No test had the hardware for them yet.
 - `atl` is the ATL runtime for Android apps. `tizenforge install app.apk --build` also installs it when necessary.
 - `retro` is the TizenForge Retro example, the 240p Test Suite.
+
+Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
 `--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation, it installs no optional package unless `--with` names it, and it copies the SSH keys.
 

@@ -65,6 +65,7 @@
       "attr": "hdmi",
       "version": "0.1.0",
       "optional": true,
+      "addon": true,
       "about": "DTS from an HDMI input to an eARC receiver; not tested with a receiver"
     },
     {
@@ -75,6 +76,7 @@
       "attr": "usb-ethernet",
       "version": "0.1.0",
       "optional": true,
+      "addon": true,
       "about": "a USB network adapter as the wired connection; not tested with an adapter"
     },
     {
