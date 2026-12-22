@@ -6,9 +6,9 @@ Install an Android app from your Linux PC and open it with your Samsung TV remot
 
 [Check your TV](#check-your-tv) · [Install an Android app](#install-an-android-app) · [Choose another tool](#choose-another-tool) · [Compatibility](docs/compatibility.md)
 
-![SmartTube on Tizen shows search results for free Blender films. The first result, Blender Open Movies, has focus.](docs/smarttube.webp)
+![The Library of Launcher shows three rows of apps. Jellyfin is selected. SmartTube, NewPipe, Moonlight and F-Droid are also there.](docs/launcher.webp)
 
-*SmartTube on the test TV. You supply the APK. App names and icons belong to their owners.*
+*The picture shows our optional Launcher with example apps. App names and icons belong to their owners.*
 
 ## Getting started
 
