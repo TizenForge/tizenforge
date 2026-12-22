@@ -133,6 +133,39 @@ pub fn resolve_host(argument: Option<String>) -> Result<String> {
     Err(Error::message("give the IP address of the TV: tizenforge setup <address>"))
 }
 
+/// The user confirmed the list of the packages, and setup installs them with their services.
+const SETUP_INSTALL: crate::install::Options =
+    crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::On, confirm: None };
+
+/// Adds the public keys to TizenForge SSH. Returns false when the TV has all of them.
+pub(crate) fn copy_keys(host: &dyn Host, files: &[PathBuf]) -> Result<bool> {
+    let mut keys = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(file)?;
+        keys.extend(text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_string));
+    }
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let file = authorized_keys();
+    let current = host.run(&format!("cat {} 2>/dev/null; true", q(&file)), 30, false)?;
+    let missing: Vec<&String> = keys.iter().filter(|key| !current.lines().any(|line| line.trim() == key.as_str())).collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let mut text = current.clone();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for key in &missing {
+        text.push_str(key);
+        text.push('\n');
+    }
+    host.push(text.as_bytes(), &file, 0o600)?;
+    host.run(&format!("chown owner:users {0} && chmod 600 {0} && chsmack -a User::Pkg::{1} {0}", q(&file), package("sshd").id), 30, true)?;
+    Ok(true)
+}
+
 struct Run<'a> {
     host: &'a Session,
     address: String,
@@ -201,7 +234,7 @@ impl Run<'_> {
         }
         println!("      Installing on the TV.");
         let change = Change::Package { id: package.id.clone(), version, previous: installed.clone() };
-        if let Err(error) = crate::install::install(self.host, &path, None) {
+        if let Err(error) = crate::install::install(self.host, &path, &SETUP_INSTALL) {
             // The package can be on the TV even when a later part of the install failed.
             if self.installed_version(&package.id).ok().flatten() != installed {
                 self.record.push(StepRecord {
@@ -241,35 +274,7 @@ impl Run<'_> {
     }
 
     fn copy_keys(&mut self) -> Result<Option<Change>> {
-        let mut keys = Vec::new();
-        for file in &self.keys {
-            let text = std::fs::read_to_string(file)?;
-            keys.extend(text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_string));
-        }
-        if keys.is_empty() {
-            return Ok(None);
-        }
-        let file = authorized_keys();
-        let current = self.host.run(&format!("cat {} 2>/dev/null; true", q(&file)), 30, false)?;
-        let missing: Vec<&String> = keys.iter().filter(|key| !current.lines().any(|line| line.trim() == key.as_str())).collect();
-        if missing.is_empty() {
-            return Ok(None);
-        }
-        let mut text = current.clone();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        for key in &missing {
-            text.push_str(key);
-            text.push('\n');
-        }
-        self.host.push(text.as_bytes(), &file, 0o600)?;
-        self.host.run(
-            &format!("chown owner:users {0} && chmod 600 {0} && chsmack -a User::Pkg::{1} {0}", q(&file), package("sshd").id),
-            30,
-            true,
-        )?;
-        Ok(Some(Change::Keys { file }))
+        Ok(copy_keys(self.host, &self.keys)?.then(|| Change::Keys { file: authorized_keys() }))
     }
 
     fn check(&self, step: Step) -> Result<String> {
@@ -702,12 +707,10 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
 }
 
 /// The public key files to copy. This asks before the first change, so that the steps run without questions.
-fn select_keys(options: &Options, record: &Record) -> Result<Vec<PathBuf>> {
-    if let Some(files) = &options.ssh_keys {
-        return Ok(files.clone());
-    }
+/// The public keys of the user on this PC.
+pub(crate) fn found_keys() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let ssh = PathBuf::from(home).join(".ssh");
     let mut found: Vec<PathBuf> =
@@ -715,6 +718,14 @@ fn select_keys(options: &Options, record: &Record) -> Result<Vec<PathBuf>> {
     if found.is_empty() {
         found.extend(first_public_key(&ssh));
     }
+    found
+}
+
+fn select_keys(options: &Options, record: &Record) -> Result<Vec<PathBuf>> {
+    if let Some(files) = &options.ssh_keys {
+        return Ok(files.clone());
+    }
+    let found = found_keys();
     // Setup copies the keys again without a question when the user agreed before.
     let agreed = recorded_optional(record).iter().any(|name| name == "sshd")
         && record.steps.iter().any(|entry| matches!(entry.change, Some(Change::Keys { .. })));
@@ -726,7 +737,7 @@ fn select_keys(options: &Options, record: &Record) -> Result<Vec<PathBuf>> {
     }
     println!();
     if found.is_empty() {
-        println!("This PC has no public key in {}, so you cannot log in with SSH yet.", ssh.display());
+        println!("This PC has no public key in ~/.ssh, so you cannot log in with SSH yet.");
     } else {
         println!("TizenForge SSH accepts only public keys. Setup found these keys:");
         for path in &found {

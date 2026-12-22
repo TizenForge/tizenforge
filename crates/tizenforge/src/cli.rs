@@ -7,6 +7,8 @@ use crate::install;
 use crate::logs;
 use crate::power;
 use crate::session::{Session, lock};
+use crate::setup::manifest::{self, Package};
+use crate::setup::source::Sources;
 use crate::validate::validate_id;
 use crate::vconf;
 use clap::{Parser, Subcommand};
@@ -95,8 +97,17 @@ pub enum Commands {
     Install {
         #[command(flatten)]
         root: Root,
-        /// A .wgt, .tpk or .apk file
+        /// A .wgt, .tpk or .apk file, or the name of a TizenForge package, for example ssh or firewall
         wgt: String,
+        /// Turn on the start of the services of the package with the TV, without a question
+        #[arg(long, requires = "root", conflicts_with = "no_autostart")]
+        autostart: bool,
+        /// Install the package, but do not start its services with the TV
+        #[arg(long)]
+        no_autostart: bool,
+        /// For ssh: the public key files to copy to the TV (default: the keys in ~/.ssh after a question)
+        #[arg(long = "ssh-key", value_name = "FILE", requires = "root")]
+        ssh_keys: Vec<String>,
         /// The split APKs of an .apk, for an app from a store that sends split APKs
         splits: Vec<String>,
         /// Build the ATL wrapper of an .apk on this computer with Nix, for developers of ATL
@@ -316,6 +327,40 @@ fn tv_host() -> Result<String> {
     Ok(host)
 }
 
+/// The TizenForge package with this name, for example `ssh`.
+fn named_package(name: &str) -> Option<&'static Package> {
+    let name = if name == "ssh" { "sshd" } else { name };
+    manifest::find(name).ok()
+}
+
+/// Downloads and installs one TizenForge package.
+fn install_named(session: &Session, package: &Package, options: &install::Options, ssh_keys: &[String]) -> Result<String> {
+    if let Some(missing) = ssh_keys.iter().find(|file| !Path::new(file).is_file()) {
+        return Err(Error::message(format!("the key file {missing} does not exist")));
+    }
+    let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
+    let out = install::install(session, &path, options)?;
+    if package.name == "sshd" {
+        let mut keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
+        if keys.is_empty() && session.has_root()? {
+            let found = crate::setup::found_keys();
+            let names: Vec<_> = found.iter().map(|path| path.display().to_string()).collect();
+            if let Some(ask) = options.confirm.filter(|_| !found.is_empty())
+                && ask(&format!("TizenForge SSH accepts only public keys. Copy {} to the TV?", names.join(", ")))?
+            {
+                keys = found;
+            }
+        }
+        if keys.is_empty() {
+            eprintln!("tizenforge: to log in, copy a public key with `tizenforge install ssh --root --ssh-key FILE`");
+        } else {
+            crate::setup::copy_keys(session, &keys)?;
+            eprintln!("tizenforge: the TV has your key. To log in, run `tizenforge ssh`");
+        }
+    }
+    Ok(out)
+}
+
 /// The question of a command, or `None` without a terminal.
 fn confirm() -> Option<crate::install::Confirm> {
     crate::setup::ui::interactive().then_some(|question| crate::setup::ui::yes_no(question, false))
@@ -448,7 +493,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             print_json(&result)?;
             Ok(0)
         }
-        Commands::Install { wgt, splits, build, sign_dir, atl, root } => {
+        Commands::Install { wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
             let session = session(root)?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
@@ -460,7 +505,20 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             } else if apk::is_apk(path)? {
                 print_json(&apk::install(&session, path, &atl, sign_dir.as_deref())?)?;
             } else {
-                print_json(&install::install(&session, path, sign_dir.as_deref())?)?;
+                let named = if path.exists() { None } else { named_package(&wgt) };
+                if !ssh_keys.is_empty() && named.is_none_or(|package| package.name != "sshd") {
+                    return Err(Error::message("--ssh-key needs `tizenforge install ssh`"));
+                }
+                let autostart = match (autostart, no_autostart) {
+                    (true, _) => install::Autostart::On,
+                    (_, true) => install::Autostart::Off,
+                    _ => install::Autostart::Ask,
+                };
+                let options = install::Options { sign_dir: sign_dir.as_deref(), autostart, confirm: confirm() };
+                match named {
+                    Some(package) => print_json(&install_named(&session, package, &options, &ssh_keys)?)?,
+                    None => print_json(&install::install(&session, path, &options)?)?,
+                }
             }
             Ok(0)
         }
@@ -551,6 +609,16 @@ mod tests {
         assert!(!session.has_root().unwrap());
         assert!(session.run("true", 5, false).unwrap_err().to_string().contains("--root"));
         assert!(session.pull_file("/x", 5, true, 5).unwrap_err().to_string().contains("--root"));
+    }
+
+    #[test]
+    fn autostart_needs_root_and_ssh_has_a_short_name() {
+        let parse = |args: &[&str]| Args::try_parse_from([&["tizenforge", "install"], args].concat()).is_ok();
+        assert!(parse(&["ssh", "--root", "--autostart"]) && parse(&["ssh", "--no-autostart"]));
+        assert!(!parse(&["ssh", "--autostart"]) && !parse(&["ssh", "--root", "--autostart", "--no-autostart"]));
+        assert_eq!(named_package("ssh").unwrap().id, "io.github.tizenforge.sshd");
+        assert_eq!(named_package("firewall").unwrap().id, "io.github.tizenforge.firewall");
+        assert!(named_package("missing.tpk").is_none());
     }
 
     #[test]

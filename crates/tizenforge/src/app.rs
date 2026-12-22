@@ -1,6 +1,6 @@
 use crate::error::{Error, Result, tail_chars};
 use crate::hint::again;
-use crate::install::{install_package, validate_app_id, validate_package_id};
+use crate::install::{Autostart, Options, install_package, validate_app_id, validate_package_id};
 use crate::logs::{self, LogKind};
 use crate::paths::{APPS_RW, KEY_NODE, PARSER_DB};
 use crate::session::{Host, quote as q};
@@ -641,7 +641,7 @@ pub fn run_app(
         App { app_id: package.clone(), package, service: false, web: false }
     } else {
         let package = if crate::apk::is_apk(Path::new(target))? {
-            let (wrapper, _) = crate::apk::prepare(host, Path::new(target), atl, sign_dir, root, &shell_split(nix_args)?)?;
+            let (wrapper, _) = crate::apk::prepare(host, Path::new(target), atl, sign_dir, &shell_split(nix_args)?)?;
             wrapper.to_string_lossy().into_owned()
         } else if dev {
             build_dev(target, nix_args)?
@@ -649,7 +649,7 @@ pub fn run_app(
             build(target, nix_args)?
         };
         let app = manifest_from_package(&package)?;
-        install_package(host, Path::new(&package), sign_dir, root)?;
+        install_package(host, Path::new(&package), &Options { sign_dir, autostart: Autostart::Keep, confirm: None })?;
         app
     };
     if !root {

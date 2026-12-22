@@ -1,7 +1,7 @@
 //! Android apps through the Android Translation Layer (ATL): the wrapper TPK and the ATL runtime package.
 
 use crate::error::{Error, Result};
-use crate::install::{Confirm, install_package};
+use crate::install::{Autostart, Confirm, Options, install_package, restore_home};
 use crate::session::{Host, quote as q};
 use crate::setup::{manifest, source::Sources};
 use serde::Serialize;
@@ -279,7 +279,7 @@ fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -
     };
     if install {
         let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
-        install_package(host, &path, None, false)?;
+        install_package(host, &path, &Options::default())?;
     }
     Ok(install)
 }
@@ -310,7 +310,8 @@ pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, co
     let wrapper = folder.path().join(format!("{}.tpk", info.package));
     let built = crate::apk_build::build_wrapper(&app, RUNTIME_ROOT, &wrapper, sign_dir)?;
     eprintln!("tizenforge: installing {} {}", info.label, info.version_name);
-    install_package(host, &wrapper, None, false)?;
+    install_package(host, &wrapper, &Options::default())?;
+    restore_home(host)?;
     Ok(ApkResult { package: built.package_id, label: built.label, version: info.version_name.clone(), runtime_installed })
 }
 
@@ -331,30 +332,23 @@ pub struct RuntimeState {
 }
 
 /// Installs the ATL runtime package when the TV has no runtime or another build.
-pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>, root: bool) -> Result<RuntimeState> {
+pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>) -> Result<RuntimeState> {
     let tv = host.read(&build_id_script())?;
     let installed = runtime_needs_install(&tv, &runtime.build_id);
     if installed {
         eprintln!("tizenforge: installing the ATL runtime {}", runtime.build_id);
-        install_package(host, &runtime.tpk, sign_dir, root)?;
+        install_package(host, &runtime.tpk, &Options { sign_dir, ..Options::default() })?;
     }
     Ok(RuntimeState { build_id: runtime.build_id.clone(), installed })
 }
 
 /// Builds the wrapper TPK and the runtime, and installs the runtime if necessary. Returns the wrapper TPK.
-pub fn prepare(
-    host: &dyn Host,
-    apk: &Path,
-    atl: &str,
-    sign_dir: Option<&str>,
-    root: bool,
-    extra: &[String],
-) -> Result<(PathBuf, RuntimeState)> {
+pub fn prepare(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>, extra: &[String]) -> Result<(PathBuf, RuntimeState)> {
     let cwd = std::env::current_dir()?;
     let atl = resolve_flake_ref(atl, &cwd);
     let wrapper = build_wrapper(&atl, apk, extra)?;
     let runtime = build_runtime(&atl, extra)?;
-    let state = ensure_runtime(host, &runtime, sign_dir, root)?;
+    let state = ensure_runtime(host, &runtime, sign_dir)?;
     Ok((wrapper, state))
 }
 
@@ -366,10 +360,9 @@ pub struct InstallResult {
 }
 
 pub fn install(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>) -> Result<InstallResult> {
-    let root = host.has_root()?;
-    let (wrapper, atl) = prepare(host, apk, atl, sign_dir, root, &[])?;
+    let (wrapper, atl) = prepare(host, apk, atl, sign_dir, &[])?;
     let (package, _) = crate::install::package_ids(&wrapper)?;
-    let install = crate::install::install(host, &wrapper, sign_dir)?;
+    let install = crate::install::install(host, &wrapper, &Options { sign_dir, autostart: Autostart::Keep, confirm: None })?;
     Ok(InstallResult { package, atl, install })
 }
 
