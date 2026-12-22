@@ -443,7 +443,7 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
     if package == FIREWALL {
         if !root {
             return Err(Error::message(format!(
-                "TizenForge Firewall can keep WiFi off at the start of the TV, and only root can undo this:\n  {}",
+                "The uninstall of TizenForge Firewall needs root, because Firewall can keep WiFi off at the start of the TV and only root can turn it on again:\n  {}",
                 again(&["--root"])
             )));
         }

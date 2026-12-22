@@ -55,10 +55,10 @@ pub enum Commands {
         /// What to do when a check fails without a terminal: ask, continue, stop or rollback
         #[arg(long, default_value = "ask")]
         on_failure: crate::setup::OnFailure,
-        /// Answer yes to the questions: install no optional package unless --with names it, and copy the SSH keys
+        /// Answer yes to the questions: install no optional package unless --with names it
         #[arg(long, short = 'y')]
         yes: bool,
-        /// The public key files for TizenForge SSH (default: the keys in ~/.ssh after a question)
+        /// For a script: a public key file to copy to the TV, in place of `Add a computer` in the app SSH
         #[arg(long = "ssh-key", value_name = "FILE")]
         ssh_keys: Vec<String>,
         /// Build the packages from the pinned flakes, not the release files. This needs Nix
@@ -105,7 +105,7 @@ pub enum Commands {
         /// Install the package, but do not start its services with the TV
         #[arg(long)]
         no_autostart: bool,
-        /// For ssh: the public key files to copy to the TV (default: the keys in ~/.ssh after a question)
+        /// For ssh in a script: a public key file to copy to the TV, in place of `Add a computer` in the app SSH
         #[arg(long = "ssh-key", value_name = "FILE", requires = "root")]
         ssh_keys: Vec<String>,
         /// The split APKs of an .apk, for an app from a store that sends split APKs
@@ -341,22 +341,11 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     let out = install::install(session, &path, options)?;
     if package.name == "sshd" {
-        let mut keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
-        if keys.is_empty() && session.has_root()? {
-            let found = crate::setup::found_keys();
-            let names: Vec<_> = found.iter().map(|path| path.display().to_string()).collect();
-            if let Some(ask) = options.confirm.filter(|_| !found.is_empty())
-                && ask(&format!("TizenForge SSH accepts only public keys. Copy {} to the TV?", names.join(", ")))?
-            {
-                keys = found;
-            }
-        }
-        if keys.is_empty() {
-            eprintln!("tizenforge: to log in, copy a public key with `tizenforge install ssh --root --ssh-key FILE`");
-        } else {
+        let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
+        if !keys.is_empty() {
             crate::setup::copy_keys(session, &keys)?;
-            eprintln!("tizenforge: the TV has your key. To log in, run `tizenforge ssh`");
         }
+        eprintln!("{}", crate::setup::PAIRING);
     }
     Ok(out)
 }

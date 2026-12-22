@@ -98,7 +98,7 @@ fn package(name: &str) -> &'static Package {
 }
 
 /// The steps that change the TV. The steps `info` and `root` run before the questions.
-fn plan(optional: &[String]) -> Vec<Step> {
+fn plan(optional: &[String], keys: bool) -> Vec<Step> {
     let mut steps = Vec::new();
     for package in manifest().packages.iter().filter(|package| !package.optional) {
         steps.push(Step::Package(package));
@@ -106,7 +106,7 @@ fn plan(optional: &[String]) -> Vec<Step> {
     steps.push(Step::Home);
     for package in manifest().packages.iter().filter(|package| package.optional && optional.contains(&package.name)) {
         steps.push(Step::Package(package));
-        if package.name == "sshd" {
+        if package.name == "sshd" && keys {
             steps.push(Step::Keys);
         }
     }
@@ -165,6 +165,9 @@ pub(crate) fn copy_keys(host: &dyn Host, files: &[PathBuf]) -> Result<bool> {
     host.run(&format!("chown owner:users {0} && chmod 600 {0} && chsmack -a User::Pkg::{1} {0}", q(&file), package("sshd").id), 30, true)?;
     Ok(true)
 }
+
+/// The user pairs a computer with the app of TizenForge SSH, so the CLI copies no key.
+pub(crate) const PAIRING: &str = "To open a shell on the TV, open the app SSH on the TV and select `Add a computer`. Then run `tizenforge ssh` and type the code from the TV.";
 
 struct Run<'a> {
     host: &'a Session,
@@ -549,26 +552,13 @@ pub fn ssh(host: &str, args: &[String]) -> Result<i32> {
         .is_some_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok());
     if !open {
         return Err(Error::message(format!(
-            "port 22 of {host} does not answer; install TizenForge SSH with `tizenforge setup --with sshd`, or select SSH in `tizenforge setup`"
+            "port 22 of {host} does not answer; install TizenForge SSH with `tizenforge install --root ssh`"
         )));
     }
     let error = std::process::Command::new("ssh").arg(format!("root@{host}")).args(args).exec();
     Err(Error::message(format!("cannot run ssh: {error}")))
 }
 
-/// The first `*.pub` file of a folder, by name.
-fn first_public_key(folder: &std::path::Path) -> Option<PathBuf> {
-    let mut keys: Vec<PathBuf> = std::fs::read_dir(folder)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_file() && path.extension().is_some_and(|extension| extension == "pub"))
-        .collect();
-    keys.sort();
-    keys.into_iter().next()
-}
-
-/// True when `~/.ssh/known_hosts` has a key for the address that the TV does not accept, for example after a new
-/// install of TizenForge SSH.
 fn stale_host_key(address: &str) -> bool {
     let known = std::process::Command::new("ssh-keygen").args(["-F", address]).output();
     if !known.is_ok_and(|output| output.status.success()) {
@@ -665,7 +655,7 @@ fn recorded_optional(record: &Record) -> Vec<String> {
 }
 
 fn complete(record: &Record) -> bool {
-    plan(&recorded_optional(record))
+    plan(&recorded_optional(record), false)
         .iter()
         .all(|step| record.last(&step.id()).is_some_and(|entry| matches!(entry.state, State::Done | State::Accepted)))
 }
@@ -707,50 +697,6 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
 }
 
 /// The public key files to copy. This asks before the first change, so that the steps run without questions.
-/// The public keys of the user on this PC.
-pub(crate) fn found_keys() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME") else {
-        return Vec::new();
-    };
-    let ssh = PathBuf::from(home).join(".ssh");
-    let mut found: Vec<PathBuf> =
-        ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"].iter().map(|name| ssh.join(name)).filter(|path| path.is_file()).collect();
-    if found.is_empty() {
-        found.extend(first_public_key(&ssh));
-    }
-    found
-}
-
-fn select_keys(options: &Options, record: &Record) -> Result<Vec<PathBuf>> {
-    if let Some(files) = &options.ssh_keys {
-        return Ok(files.clone());
-    }
-    let found = found_keys();
-    // Setup copies the keys again without a question when the user agreed before.
-    let agreed = recorded_optional(record).iter().any(|name| name == "sshd")
-        && record.steps.iter().any(|entry| matches!(entry.change, Some(Change::Keys { .. })));
-    if options.yes || agreed {
-        return Ok(found);
-    }
-    if !interactive() || record.last("ssh-keys").is_some_and(|entry| entry.state == State::Done) {
-        return Ok(Vec::new());
-    }
-    println!();
-    if found.is_empty() {
-        println!("This PC has no public key in ~/.ssh, so you cannot log in with SSH yet.");
-    } else {
-        println!("TizenForge SSH accepts only public keys. Setup found these keys:");
-        for path in &found {
-            println!("  - {}", path.display());
-        }
-        if yes_no("Copy them to the TV, so that you can log in?", true)? {
-            return Ok(found);
-        }
-    }
-    println!("To copy a key later, run `tizenforge setup --ssh-key FILE`.");
-    Ok(Vec::new())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Retry,
@@ -884,7 +830,7 @@ fn next_steps(optional: &[String]) -> Vec<String> {
         "To use Android apps, add the Android runtime with `tizenforge setup --with atl`.".into()
     });
     if has("sshd") {
-        lines.push("To open a shell on the TV, run `tizenforge ssh`.".into());
+        lines.push(PAIRING.into());
     }
     lines.push("To add optional packages later, run `tizenforge setup` again.".into());
     lines.push("To undo the setup, run `tizenforge setup --remove`.".into());
@@ -895,7 +841,7 @@ fn next_steps(optional: &[String]) -> Vec<String> {
 pub fn setup(address: String, options: &Options) -> Result<i32> {
     if options.dry_run {
         let record = Record::load(&address)?.unwrap_or_default();
-        let steps = plan(&select_optional(options, &record)?);
+        let steps = plan(&select_optional(options, &record)?, options.ssh_keys.is_some());
         println!("On the TV at {address}, setup first checks the connection, reads the model and gets temporary root access.");
         println!("Then it does these steps:");
         print_plan(&steps, &record, Some(&options.sources));
@@ -923,9 +869,9 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
 
     let optional = select_optional(options, &run.record)?;
-    let steps = plan(&optional);
+    let steps = plan(&optional, options.ssh_keys.is_some());
     if steps.contains(&Step::Keys) {
-        run.keys = select_keys(options, &run.record)?;
+        run.keys = options.ssh_keys.clone().unwrap_or_default();
     }
     println!();
     println!("Setup does these steps on the TV:");
@@ -1071,12 +1017,12 @@ mod tests {
 
     #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
-        let ids: Vec<String> = plan(&[]).iter().map(Step::id).collect();
+        let ids: Vec<String> = plan(&[], false).iter().map(Step::id).collect();
         assert_eq!(ids, ["system", "launcher", "home"]);
-        let ids: Vec<String> = plan(&["sshd".into(), "firewall".into()]).iter().map(Step::id).collect();
+        let ids: Vec<String> = plan(&["sshd".into(), "firewall".into()], true).iter().map(Step::id).collect();
         assert_eq!(ids, ["system", "launcher", "home", "firewall", "sshd", "ssh-keys"]);
-        let ids: Vec<String> = plan(&["python3".into(), "sshd".into()]).iter().map(Step::id).collect();
-        assert_eq!(ids[3..], ["sshd", "ssh-keys", "python3"]);
+        let ids: Vec<String> = plan(&["python3".into(), "sshd".into()], false).iter().map(Step::id).collect();
+        assert_eq!(ids[3..], ["sshd", "python3"]);
     }
 
     #[test]
@@ -1112,7 +1058,7 @@ mod tests {
     fn a_new_selection_keeps_the_recorded_packages() {
         let mut record = Record { optional: vec!["sshd".into()], ..Record::default() };
         assert!(recorded_optional(&record).is_empty());
-        for step in plan(&record.optional) {
+        for step in plan(&record.optional, false) {
             assert!(!complete(&record));
             record.push(done(&step.id()));
         }
