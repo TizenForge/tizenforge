@@ -38,7 +38,7 @@ pub enum Commands {
         /// With --remove: also remove the TizenForge packages that setup did not install
         #[arg(long, requires = "remove")]
         all: bool,
-        /// The optional packages, as a comma list, or none: firewall, sshd, python3, strace, atl, retro
+        /// The optional packages, as a comma list, or none: firewall, sshd, python3, strace, atl
         #[arg(long, value_delimiter = ',', conflicts_with = "remove")]
         with: Option<Vec<String>>,
         /// What to do when a check fails without a terminal: ask, continue, stop or rollback

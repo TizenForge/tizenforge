@@ -87,15 +87,6 @@
       "version": "0.1.0",
       "optional": true,
       "about": "necessary to install and run Android apps (APK files)"
-    },
-    {
-      "name": "retro",
-      "title": "TizenForge Retro example (240p Test Suite)",
-      "id": "io.github.tizenforge.rom.240p",
-      "repo": "retro",
-      "version": "0.1.0",
-      "optional": true,
-      "about": "an example game package"
     }
   ]
 }
