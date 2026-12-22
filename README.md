@@ -33,6 +33,7 @@ The first command asks for the IP address of your TV.
 
 ## Commands
 
+- `check [<address>]` tests if the TV can run TizenForge, and installs nothing.
 - `setup [<address>]` sets up the TV, checks each step and can roll back. `setup --remove` undoes it. `reset` removes every TizenForge change. `report` writes a file for a bug report. See [Set up a TV](docs/setup.md).
 - `run <target>` builds, installs and starts an app from a flake, a `.tpk` or an `.apk` file. `install <file>` installs an `.apk`, `.tpk` or `.wgt` file, and `uninstall <pkg>` removes a package. See [Run and install apps](docs/run.md).
 - `log <package>` prints the logs of an app. See [Logs](docs/logs.md).

@@ -21,6 +21,9 @@ pub struct Package {
     /// The Tizen package ID.
     pub id: String,
     pub repo: String,
+    /// A service of the package runs as root, so the package does nothing on a TV without root.
+    #[serde(default)]
+    pub root: bool,
     /// The tag of the release without the `v`. The `.tpk` file can have another version.
     pub version: String,
     pub optional: bool,

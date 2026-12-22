@@ -49,6 +49,8 @@ With autostart, tizenforge sets `app_onboot` and `app_autorestart` in the packag
 
 With `--root`, tizenforge also creates the data folder `/home/owner/apps_rw/<package>/data` of a package with a service, with owner `owner`, group `system_share`, mode `2755` and SMACK label `User::Pkg::<package>`. `install` fails when a service does not start, but it still starts the other services. It starts the Home app again when the install ended it.
 
+Some packages work only with root, for example SSH and Firewall. With `--root`, tizenforge tries to get root before the download, and it installs nothing when this fails. Without `--root`, it only warns when the project did not test the firmware.
+
 ## Certificates
 
 tizenforge installs a signed package as it is. It signs an unsigned package with the folder in `TV_SIGN_DIR`, or with the public development certificates without it. The folder holds `author.p12`, `distributor.p12` and the file `password`. With `TV_SIGN_DIR`, tizenforge signs each package again. A TV that refuses the public certificates needs your own certificate for this TV. The Certificate Manager of Tizen Studio makes it. [Package signing](https://github.com/TizenForge/loader/blob/main/docs/signing.md#certificates) of loader describes the certificates.

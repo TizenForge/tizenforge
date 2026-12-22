@@ -20,7 +20,7 @@ fn split_exit_marker(output: &str) -> (String, Option<i32>) {
     (body, code)
 }
 
-fn detect_runtime(host: &dyn Host) -> Result<Runtime> {
+pub(crate) fn detect_runtime(host: &dyn Host) -> Result<Runtime> {
     let probe = host.run_sdk_output(crate::runtime::LIST_PROBE, 30)?;
     let (body, code) = split_exit_marker(&probe.output);
     if code == Some(0) {

@@ -78,7 +78,8 @@ pub enum Link {
     NoAnswer,
     /// The TV refuses the port: Developer Mode is off, or the TV did not restart after the change.
     Refused,
-    /// The port accepts, but SDB refuses the PC: the Host PC IP is another address, or the TV did not restart.
+    /// The port accepts, but SDB ends the connection: the Host PC IP is another address, the TV did not restart, or another
+    /// program or PC has the only SDB connection. The TV resets the connection in each case, so the PC cannot tell them apart.
     SdbRefused,
 }
 
@@ -108,7 +109,9 @@ pub fn diagnosis(link: Link, host: &str, pc: Option<&str>) -> String {
             format!("The TV at {host} refuses the connection. Developer Mode is off, or the TV did not restart after the change.")
         }
         Link::SdbRefused => {
-            format!("The TV at {host} answers, but it does not accept this PC. The Host PC IP in Developer Mode must be {pc}.")
+            format!(
+                "The TV at {host} answers, but it ends the SDB connection. The TV allows only one connection, so another program or PC possibly uses it. If not, the TV does not accept this PC: the Host PC IP in Developer Mode must be {pc}."
+            )
         }
     }
 }
@@ -124,7 +127,11 @@ fn instructions(link: Link, host: &str, pc: Option<&str>) -> Vec<String> {
             steps.push("Make sure that the TV is on, and that the PC and the TV are on the same network.".into());
             steps.push(format!("Make sure that {host} is the address of the TV. {FIND}"));
         }
-        Link::Refused | Link::SdbRefused => {}
+        Link::Refused => {}
+        Link::SdbRefused => steps.push(
+            "Close other programs that use SDB on this PC and on other PCs, for example Tizen Studio. Run `sdb kill-server`. Then try again."
+                .into(),
+        ),
     }
     steps.push("On the TV, open Apps and press 1 2 3 4 5 on the remote. On Tizen 10, open App Settings in Apps first.".into());
     steps.push("Set Developer Mode to On.".into());
@@ -187,6 +194,8 @@ mod tests {
         assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
         assert_eq!(probe("not a host name", || true), Link::BadAddress);
         assert!(advice(Link::SdbRefused, "192.0.2.50", Some("192.0.2.10")).contains("must be 192.0.2.10"));
+        assert!(advice(Link::SdbRefused, "192.0.2.50", None).contains("\n  1. Close other programs"));
+        assert!(!advice(Link::Refused, "192.0.2.50", None).contains("Close other programs"));
         assert!(advice(Link::NoAnswer, "192.0.2.50", None).contains("\n  1. Make sure"));
     }
 }

@@ -7,6 +7,7 @@ use crate::install;
 use crate::logs;
 use crate::power;
 use crate::session::{Host, Session, lock};
+use crate::setup::check;
 use crate::setup::manifest::{self, Package};
 use crate::setup::source::Sources;
 use crate::validate::validate_id;
@@ -84,6 +85,11 @@ pub enum Commands {
         /// Answer yes to the confirmation
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+    /// [SDB] Check if the TV can run TizenForge. This installs nothing
+    Check {
+        /// The IP address of the TV (default: the saved address)
+        address: Option<String>,
     },
     /// [SDB] Write a file for a bug report, without the addresses and other personal values. --root adds the logs
     Report {
@@ -307,7 +313,9 @@ fn open(root: Root, needed: bool) -> Result<Session> {
     }
     let session = Session::with_root(host);
     if !needed && !session.has_root()? {
-        return Err(Error::message("tizenforge cannot get root on this TV"));
+        return Err(Error::message(
+            "tizenforge cannot get root on this TV, so it changed nothing. Packages that need root, for example SSH and Firewall, do not work here. Android apps need no root",
+        ));
     }
     Ok(session)
 }
@@ -346,6 +354,7 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     if let Some(missing) = ssh_keys.iter().find(|file| !Path::new(file).is_file()) {
         return Err(Error::message(format!("the key file {missing} does not exist")));
     }
+    check::before_install(session, package)?;
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     eprintln!("tizenforge: installing {} {}", package.title, package.version);
     let out = install::install(session, &path, options)?;
@@ -397,6 +406,24 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
         Commands::Reset { address, dry_run, apps, yes } => {
             let address = crate::setup::resolve_host(address)?;
             crate::setup::reset(address, dry_run, yes, apps)
+        }
+        Commands::Check { address } => {
+            let address = crate::setup::resolve_host(address)?;
+            let session = Session::new(address.clone());
+            crate::setup::check_link(&address, &session)?;
+            crate::config::save_host(&address)?;
+            let findings = check::run(&session);
+            println!("The TV at {address} accepts this PC.");
+            for finding in &findings {
+                println!("{}", finding.line());
+            }
+            println!();
+            println!("{}", check::summary(&findings));
+            if check::require(&findings).is_err() {
+                return Ok(1);
+            }
+            println!("To install an Android app, run `tizenforge install app.apk`.");
+            Ok(0)
         }
         Commands::Report { out, root } => {
             let path = crate::report::report(require_host().ok(), out.map(Into::into), root.root)?;

@@ -149,6 +149,10 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         }
         Err(error) => section(text, "TV", &format!("cannot read it: {error}")),
     }
+    let findings = crate::setup::check::run(session);
+    let mut checks: Vec<String> = findings.iter().map(|finding| finding.line()).collect();
+    checks.push(crate::setup::check::summary(&findings));
+    section(text, "Checks", &checks.join("\n"));
     let query = "select package, package_version from package_info where package like 'io.github.tizenforge.%' order by package";
     let packages =
         session.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(query))).unwrap_or_else(|error| format!("cannot read them: {error}"));

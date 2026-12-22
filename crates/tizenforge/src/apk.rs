@@ -3,7 +3,7 @@
 use crate::error::{Error, Result};
 use crate::install::{Autostart, Confirm, Options, install_package, restore_home};
 use crate::session::{Host, quote as q};
-use crate::setup::{manifest, source::Sources};
+use crate::setup::{check, manifest, source::Sources};
 use serde::Serialize;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -265,6 +265,7 @@ fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -
     let package = manifest::find("atl")?;
     let install = match runtime_step(tv, &package.version) {
         RuntimeStep::Install => {
+            check::before_install(host, package)?;
             eprintln!("tizenforge: the TV has no Android runtime, so tizenforge installs {} {}", package.title, package.version);
             true
         }
