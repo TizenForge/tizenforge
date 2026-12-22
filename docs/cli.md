@@ -34,8 +34,8 @@ Questions, download progress and diagnostics belong on standard error. JSON sele
 
 ## Acceptance checklist
 
-- [ ] The command index covers every command. Help works without a TV. Examples parse and ordinary help fits an 80-column terminal.
-- [ ] Terminal summaries and redirected JSON cover installation, removal, Home selection and development results. No progress text contaminates JSON.
-- [ ] Setup previews, version matches, successful checks, failures and recovery actions are distinguishable without color.
-- [ ] Local tests exercise terminal and pipe behavior without a TV. Formatting, workspace tests, Clippy and flake checks pass.
-- [ ] Hardware follow-up checks a release build on a TV. Verify fresh install, both answers to the Launcher and service questions, a repeat setup and the removal path.
+- [x] The command index covers every command. Help works without a TV. Examples parse and ordinary help fits an 80-column terminal.
+- [x] Terminal summaries and redirected JSON cover installation, removal, Home selection and development results. No progress text contaminates JSON.
+- [x] Setup previews, version matches, successful checks, failures and recovery actions are distinguishable without color.
+- [x] Local tests exercise terminal and pipe behavior without a TV. Formatting, workspace tests, Clippy and flake checks pass.
+- [ ] Hardware follow-up checks a release build on a TV. Verify fresh install, both answers to the Launcher and service questions, a repeat setup and the removal path. On 2026-12-22 the release build passed on the S90C for both service answers, a repeat setup, and the removal of SSH and the Launcher. A setup on a TV without TizenForge is open.

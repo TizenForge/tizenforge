@@ -326,11 +326,11 @@ impl Run<'_> {
         if !stopped.is_empty() {
             return Err(Error::message(format!("{} {version} is installed, but {} does not run", package.id, stopped.join(", "))));
         }
-        let mut text = format!("Version {version} is on the TV");
+        let mut text = format!("Version {version}");
         match services.len() {
             0 => {}
-            1 => text.push_str(", and its service runs"),
-            number => text.push_str(&format!(", and its {number} services run")),
+            1 => text.push_str(", its service runs"),
+            number => text.push_str(&format!(", its {number} services run")),
         }
         if package.name == "sshd" {
             port_open(&self.address, 22)?;
@@ -778,7 +778,7 @@ impl Run<'_> {
         match (step, self.record.steps.last().and_then(|entry| entry.change.as_ref())) {
             (Step::Package(_), Some(Change::Package { previous: Some(previous), .. })) => format!("Updated from {previous}. "),
             (Step::Package(_), Some(_)) => "Installed. ".into(),
-            (Step::Package(_), None) => "Skipped, because the TV has the same version. ".into(),
+            (Step::Package(_), None) => "Skipped, already on the TV. ".into(),
             (Step::Home, Some(_)) => "Changed. ".into(),
             (Step::Home | Step::Keys, None) => "No change was necessary. ".into(),
             _ => String::new(),
@@ -874,7 +874,9 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     crate::config::save_host(&address)?;
     println!();
     println!("Checking the TV. This installs nothing");
-    let findings = check::run(&Session::new(address.clone()));
+    let mut findings = check::run(&Session::new(address.clone()));
+    // Setup tests root itself after these checks.
+    findings.retain(|finding| finding.status != check::Status::NotChecked);
     check::print(&findings);
     check::require(&findings)?;
     println!();
