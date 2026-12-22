@@ -31,6 +31,7 @@ const LIBRARIES: &[&str] = &[
     "libcapi-appfw-app-control.so.0",
     "libcapi-appfw-app-manager.so.0",
 ];
+const ROOT: &str = "Root";
 const GRAPHICS: &[&str] = &["libEGL.so.1", "libGLESv2.so.2", "libwayland-client.so.0", "libtbm.so.1", "libwayland-tbm-client.so.0"];
 /// The class and the byte order, the machine and the float ABI of a 32-bit ARM library with soft-float calls.
 const ARM_SOFT_FLOAT: (&str, &str, &str) = ("7f454c460101", "2800", "00020005");
@@ -75,13 +76,22 @@ pub fn require(findings: &[Finding]) -> Result<()> {
     }
 }
 
+/// Android apps need no root, so only the other checks count.
+pub fn android_works(findings: &[Finding]) -> bool {
+    !findings.iter().any(|finding| finding.status == Status::Failed && finding.name != ROOT)
+}
+
 /// The result in one or two sentences. It names what is not tested, so "ready" promises no more than the checks show.
 pub fn summary(findings: &[Finding]) -> String {
     let has = |status: Status| findings.iter().any(|finding| finding.status == status);
-    if has(Status::Failed) {
+    if !android_works(findings) {
         return "Not supported: TizenForge does not work on this TV.".into();
     }
-    let result = if has(Status::Warning) { "Ready, with warnings." } else { "Ready." };
+    let result = match (has(Status::Failed), has(Status::Warning)) {
+        (true, _) => "Ready, but the root session did not start. Android apps work. SSH, Firewall and the full setup do not.",
+        (false, true) => "Ready, with warnings.",
+        (false, false) => "Ready.",
+    };
     let open = findings.iter().filter(|finding| finding.status == Status::NotChecked).map(|finding| finding.name);
     let open: Vec<&str> = std::iter::once("certificate").chain(open).collect();
     format!("{result} Not tested: {}.", open.join(", "))
@@ -300,15 +310,13 @@ fn elf_loader(host: &dyn Host) -> Finding {
 // A check without `--root` must not start a root session.
 fn root(host: &dyn Host, requested: bool) -> Finding {
     match host.has_root() {
-        Ok(true) => Finding::new("Root", Status::Passed, "the root session works"),
-        Ok(false) if requested => {
-            Finding::new("Root", Status::Failed, "the root session did not start. The TV can need another root method")
-        }
+        Ok(true) => Finding::new(ROOT, Status::Passed, "the root session works"),
+        Ok(false) if requested => Finding::new(ROOT, Status::Failed, "the root session did not start. The TV can need another root method"),
         Ok(false) => {
-            Finding::new("Root", Status::NotChecked, "only SSH, Firewall and the full setup need root. They try it before the download")
+            Finding::new(ROOT, Status::NotChecked, "only SSH, Firewall and the full setup need root. They try it before the download")
         }
-        Err(error) if requested => Finding::new("Root", Status::Failed, error.to_string()),
-        Err(error) => Finding::new("Root", Status::Warning, error.to_string()),
+        Err(error) if requested => Finding::new(ROOT, Status::Failed, error.to_string()),
+        Err(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
     }
 }
 
@@ -494,6 +502,16 @@ mod tests {
         assert_eq!(summary(&findings), "Ready. Not tested: certificate, Root.");
         findings.push(Finding::new("Screen", Status::Warning, ""));
         assert!(summary(&findings).starts_with("Ready, with warnings."));
+        findings.push(Finding::new("Space", Status::Failed, ""));
+        assert!(summary(&findings).starts_with("Not supported"));
+    }
+
+    #[test]
+    fn a_failure_of_only_root_keeps_android_apps() {
+        let mut findings = vec![Finding::new("Clock", Status::Passed, ""), Finding::new(ROOT, Status::Failed, "")];
+        let text = summary(&findings);
+        assert!(text.starts_with("Ready, but the root session did not start.") && text.ends_with("Not tested: certificate."), "{text}");
+        assert!(require(&findings).is_err());
         findings.push(Finding::new("Space", Status::Failed, ""));
         assert!(summary(&findings).starts_with("Not supported"));
     }

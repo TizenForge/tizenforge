@@ -40,7 +40,7 @@ The first command asks for the IP address of your TV.
 - `screenshot [<file>]` saves the screen as a PNG file. `key <keys>` presses remote keys, for example `key --root down,enter,1.5,screenshot`.
 - `exec`, `push`, `pull`, `ssh` and `lock` give root access to the TV. `home`, `vconf` and `power` set the Home app, read and write vconf keys, and turn the TV on and off. See [TV access](docs/tv-access.md).
 
-A command uses root only with `--root`, except `setup` and `reset`. `tizenforge --help` marks each command with `[SDB]` or `[root]`. [Environment variables](docs/environment.md) lists the settings, and [Build and test](docs/build.md) describes the flake packages and the checks.
+A command uses root only with `--root`, except `setup` and `reset`. `install` can ask for it in a terminal. `tizenforge --help` marks each command with `[SDB]` or `[root]`. [Environment variables](docs/environment.md) lists the settings, and [Build and test](docs/build.md) describes the flake packages and the checks.
 
 ## Related projects
 

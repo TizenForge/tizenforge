@@ -308,11 +308,14 @@ fn choose_autostart(package: &str, services: &[ManifestApp], state: &BootState, 
         } else {
             format!("{package} has a service that can start with the TV ({names}). Only root can turn this on.")
         };
-        return Err(Error::message(format!(
-            "{first}\nTo use root:\n  {}\nTo install without autostart:\n  {}",
-            again(&["--root"]),
-            again(&["--no-autostart"])
-        )));
+        return Err(Error::AutostartNeedsRoot {
+            question: format!("{first}\nThe root access is temporary, and a restart of the TV ends it. Use root and turn on autostart?"),
+            text: format!(
+                "{first}\nTo use root:\n  {}\nTo install without autostart:\n  {}",
+                again(&["--root"]),
+                again(&["--no-autostart"])
+            ),
+        });
     }
     match options.confirm {
         Some(ask) => ask(&format!("{package} has a service that can start with the TV ({names}). Turn on autostart?")),
@@ -424,6 +427,22 @@ pub fn restore_home(host: &dyn Host) -> Result<()> {
         host.sdb_service(&format!("appcmd:runapp:{home}"), 60)?;
     }
     Ok(())
+}
+
+/// Installs a package. When autostart needs root, this asks in a terminal and starts the root session only after a yes.
+pub fn install_or_ask<H: Host>(host: &dyn Host, path: &Path, options: &Options, root: impl FnOnce() -> Result<H>) -> Result<String> {
+    match (install(host, path, options), options.confirm) {
+        (Err(Error::AutostartNeedsRoot { question, .. }), Some(ask)) => {
+            if !ask(&question)? {
+                return Err(Error::message(format!(
+                    "tizenforge installed nothing. To install without autostart:\n  {}",
+                    again(&["--no-autostart"])
+                )));
+            }
+            install(&root()?, path, &Options { autostart: Autostart::On, ..*options })
+        }
+        (result, _) => result,
+    }
 }
 
 pub fn install(host: &dyn Host, path: &Path, options: &Options) -> Result<String> {
@@ -698,6 +717,34 @@ mod tests {
         let (result, host) = wgt_install(false, "service=AbCdE12345.svc|1\n", &Options::default());
         assert!(result.unwrap_err().to_string().contains("turns this off"));
         assert!(host.pushes.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_terminal_asks_once_before_it_uses_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = package(tmp.path(), "a.wgt", &[("config.xml", BOOT_WGT), SIGNED[0], SIGNED[1]]);
+        let host = |root| {
+            let mut host = MockHost::new(&["install completed\n"]);
+            host.root = root;
+            host.readback = "AbCdE12345.svc|true|true\n".to_string();
+            host
+        };
+        let ask = |confirm: Option<Confirm>| {
+            let (sdb, opened) = (host(false), std::cell::Cell::new(false));
+            let options = Options { confirm, ..Options::default() };
+            let result = install_or_ask(&sdb, &path, &options, || {
+                opened.set(true);
+                Ok(host(true))
+            });
+            assert!(sdb.pushes.borrow().is_empty() && sdb.scripts().is_empty());
+            (result.map_err(|error| error.to_string()), opened.get())
+        };
+        let (result, opened) = ask(Some(|question| Ok(question.contains("Use root and turn on autostart?"))));
+        assert!(result.is_ok() && opened, "{result:?}");
+        let (result, opened) = ask(Some(|_| Ok(false)));
+        assert!(result.unwrap_err().contains("installed nothing") && !opened);
+        let (result, opened) = ask(None);
+        assert!(result.unwrap_err().contains("--root") && !opened);
     }
 
     #[test]

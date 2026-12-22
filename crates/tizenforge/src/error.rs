@@ -8,6 +8,8 @@ pub enum Error {
     Message(String),
     /// The SDB link or TV session transport failed.
     Link(String),
+    /// An install stops because only root can keep or turn on autostart. The user can answer `question` in a terminal.
+    AutostartNeedsRoot { question: String, text: String },
     /// A local file or socket operation failed.
     Io(std::io::Error),
 }
@@ -27,7 +29,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Message(text) | Error::Link(text) => f.write_str(text),
+            Error::Message(text) | Error::Link(text) | Error::AutostartNeedsRoot { text, .. } => f.write_str(text),
             Error::Io(error) => write!(f, "{error}"),
         }
     }

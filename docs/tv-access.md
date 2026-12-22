@@ -19,7 +19,7 @@
 
 tizenforge uses the `tizenforge-root-session` daemon for root commands. The daemon listens on the TV loopback and tizenforge reaches it through SDB `tcp:<port>`. tizenforge saves the session in the cache folder and reuses it while it answers with uid 0. tizenforge does not use the `SAMSUNG-TV-ROOT/1` agent for this.
 
-A command uses root only with `--root`. Without this flag, tizenforge cannot start or use the root session. The commands `setup` and `reset` always need root, and they say so. A command marked "SDB" needs only Developer Mode. It uses the restricted SDB shell and the SDK user.
+A command uses root only with `--root`. Without this flag, tizenforge does not start or use the root session. The one exception is `install`, which can ask in a terminal. The commands `setup` and `reset` always need root, and they say so. A command marked "SDB" needs only Developer Mode. It uses the restricted SDB shell and the SDK user.
 
 | Command | Access | Behavior |
 | --- | --- | --- |

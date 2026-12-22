@@ -37,11 +37,11 @@ A build of the runtime that is equal to the build on the TV gives no install, so
 
 ## Root and autostart
 
-tizenforge uses root only with `--root`. Without this flag, it cannot start a root session. A command that needs root stops and prints the full command with `--root`.
+tizenforge uses root only with `--root`. Without this flag, it does not start a root session. Only `install` can ask for root in a terminal, as the next part describes. A command that needs root stops and prints the full command with `--root`.
 
 Some packages have a service that can start with the TV, for example SSH and Firewall. The TV installer turns this autostart off at each install, and only root can turn it on. So the user chooses:
 
-- Without `--root`, tizenforge stops before the install and prints two commands: one with `--root`, and one with `--no-autostart`.
+- Without `--root`, tizenforge asks one question in a terminal before the install: use root and turn on autostart? It starts the root session only after a yes. After a no, it installs nothing. In a script, it stops and prints two commands: one with `--root`, and one with `--no-autostart`.
 - With `--root`, tizenforge asks in a terminal. In a script, `--autostart` or `--no-autostart` gives the answer.
 - An update keeps the present state. When autostart is off, an update needs no flag.
 

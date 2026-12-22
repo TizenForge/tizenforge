@@ -27,7 +27,7 @@ pub struct Args {
     pub command: Commands,
 }
 
-/// The commands without this flag use only SDB, and they never start a root session.
+/// The commands without this flag use only SDB. Only `install` can start a root session, after a yes in the terminal.
 #[derive(clap::Args, Debug)]
 pub struct Root {
     /// Permit root on the TV. The root access is temporary, and a restart of the TV ends it
@@ -313,8 +313,13 @@ fn open(root: Root, needed: bool) -> Result<Session> {
     if !root.root {
         return Ok(Session::new(host));
     }
+    if needed { Ok(Session::with_root(host)) } else { root_session(&host) }
+}
+
+/// A session with root, or an error that says what works without root.
+fn root_session(host: &str) -> Result<Session> {
     let session = Session::with_root(host);
-    if !needed && !session.has_root()? {
+    if !session.has_root()? {
         return Err(Error::message(
             "tizenforge cannot get root on this TV, so it changed nothing. Packages that need root, for example SSH and Firewall, do not work here. Android apps need no root",
         ));
@@ -359,7 +364,7 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     check::before_install(session, package)?;
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     eprintln!("tizenforge: installing {} {}", package.title, package.version);
-    let out = install::install(session, &path, options)?;
+    let out = install::install_or_ask(session, &path, options, || root_session(session.host()))?;
     if package.name == "sshd" {
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
         if !keys.is_empty() {
@@ -421,11 +426,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             println!();
             println!("{}", check::summary(&findings));
-            if check::require(&findings).is_err() {
-                return Ok(1);
+            if check::android_works(&findings) {
+                println!("To install an Android app, run `tizenforge install app.apk`.");
             }
-            println!("To install an Android app, run `tizenforge install app.apk`.");
-            Ok(0)
+            Ok(i32::from(check::require(&findings).is_err()))
         }
         Commands::Report { out, root } => {
             let path = crate::report::report(require_host().ok(), out.map(Into::into), root.root)?;
@@ -549,7 +553,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 let options = install::Options { sign_dir: sign_dir.as_deref(), autostart, confirm: confirm() };
                 match named {
                     Some(package) => print_json(&install_named(&session, &package, &options, &ssh_keys)?)?,
-                    None => print_json(&install::install(&session, path, &options)?)?,
+                    None => print_json(&install::install_or_ask(&session, path, &options, || root_session(session.host()))?)?,
                 }
             }
             Ok(0)
