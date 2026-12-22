@@ -29,7 +29,7 @@ A command uses root only with `--root`. Without this flag, tizenforge cannot sta
 | `home get` | SDB | tizenforge runs the helper as the SDK user and reads the choice of Startup. |
 | `home set` | SDB | When Startup is the Home app, a change of the app that it opens needs `--root`. With `--tv`, the app replaces Startup without root. |
 | `power on` | SDB | tizenforge reads `memory/pm/state` as the SDK user. It needs no access when the TV is off. |
-| `check` | SDB | tizenforge tests the TV and installs nothing. |
+| `check` | SDB | tizenforge tests the TV and installs nothing. `--root` tests the root session too. |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
 | `setup`, `reset` | Root | tizenforge says that it needs root. These commands have no `--root` flag. |

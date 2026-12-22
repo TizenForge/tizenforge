@@ -24,6 +24,7 @@ const LIBRARIES: &[&str] = &[
     "libpthread.so.0",
     "libglib-2.0.so.0",
     "libgio-2.0.so.0",
+    "libgobject-2.0.so.0",
     "libvconf.so.0",
     "libpkgmgr-info.so.0",
     "libcapi-appfw-application.so.0",
@@ -92,6 +93,12 @@ fn script() -> String {
     format!(
         r#"for l in {}; do for d in /lib /usr/lib; do [ -e $d/$l ] && echo "lib.$l=$(od -An -tx1 -N40 $d/$l 2>/dev/null | tr -d ' \n')" && break; done; done
 echo "free=$(df -k /opt/usr 2>/dev/null | tail -n 1 | awk '{{print $4}}')"
+[ -e /usr/share/dotnet.tizen/netcoreapp/corerun ] && echo "host.corerun=yes"
+[ -e /usr/bin/dotnet-inhouse ] && echo "host.inhouse=yes"
+[ -e /usr/bin/dotnet ] && echo "host.dotnet=yes"
+[ -e /lib/ld-linux.so.3 ] && echo "host.ld=yes"
+[ -e /lib/ld-linux-armhf.so.3 ] && echo "host.ldhf=yes"
+echo "host.corerun-label=$(ls -Zl /usr/share/dotnet.tizen/netcoreapp/corerun 2>/dev/null | awk '{{print $5}}')"
 echo "time=$(date +%s)"
 echo "screen=$(vconftool get memory/pm/state 2>/dev/null | sed -n 's/.*value = \([0-9]*\).*/\1/p')"
 [ -S /run/wayland-0 ] && echo "wayland=yes"
@@ -114,9 +121,40 @@ fn library_problem(name: &str, facts: &HashMap<&str, &str>) -> Option<String> {
 fn libraries(name: &'static str, list: &[&str], facts: &HashMap<&str, &str>) -> Finding {
     let problems: Vec<String> = list.iter().filter_map(|library| library_problem(library, facts)).collect();
     if problems.is_empty() {
-        Finding::new(name, Status::Passed, format!("{} system libraries are there. Their functions are not checked", list.len()))
+        Finding::new(name, Status::Passed, format!("{} system libraries are there", list.len()))
     } else {
         Finding::new(name, Status::Failed, problems.join(", "))
+    }
+}
+
+/// The .NET host of the root switch: corerun keeps the Smack label, and the other hosts can change the identity.
+fn switch_host(facts: &HashMap<&str, &str>) -> Finding {
+    if facts.contains_key("host.corerun") {
+        match facts.get("host.corerun-label").copied().unwrap_or("") {
+            "_" => Finding::new("Switch host", Status::Passed, "the switch uses corerun with the Smack floor label _"),
+            "" => Finding::new("Switch host", Status::Warning, "the switch uses corerun, but the TV does not show its Smack label"),
+            label => Finding::new(
+                "Switch host",
+                Status::Warning,
+                format!("the switch uses corerun with Smack label {label}, not _. A Smack label change can fail"),
+            ),
+        }
+    } else if facts.contains_key("host.inhouse") {
+        Finding::new("Switch host", Status::Warning, "the TV has no corerun. The switch uses dotnet-inhouse and can change the Smack label")
+    } else if (facts.contains_key("host.ld") || facts.contains_key("host.ldhf")) && facts.contains_key("host.dotnet") {
+        Finding::new(
+            "Switch host",
+            Status::Warning,
+            "the TV has no corerun. The switch uses the dynamic loader and dotnet, and can change the identity",
+        )
+    } else if facts.contains_key("host.dotnet") {
+        Finding::new(
+            "Switch host",
+            Status::Warning,
+            "the TV has no corerun. The switch uses /usr/bin/dotnet directly, and can change the identity",
+        )
+    } else {
+        Finding::new("Switch host", Status::Warning, "the TV has no .NET host for a root switch")
     }
 }
 
@@ -160,6 +198,7 @@ fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
     } else {
         Finding::new("Installed", Status::Failed, "the package database is not readable")
     });
+    findings.push(switch_host(&facts));
     findings
 }
 
@@ -206,10 +245,15 @@ fn firmware(info: &tv::TvInfo) -> Finding {
 
 /// All checks after the connection.
 pub fn run(host: &dyn Host) -> Vec<Finding> {
-    run_for(host, false)
+    run_for(host, false, false)
 }
 
-fn run_for(host: &dyn Host, android: bool) -> Vec<Finding> {
+/// All checks after the connection, with an explicit root test when `root_requested` is true.
+pub fn run_with_root(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
+    run_for(host, false, root_requested)
+}
+
+fn run_for(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     match host.read("echo tizenforge-$((40 + 2))") {
         Ok(text) if text.trim() == "tizenforge-42" => {
@@ -234,31 +278,43 @@ fn run_for(host: &dyn Host, android: bool) -> Vec<Finding> {
         Err(error) => findings.push(Finding::new("System", Status::Failed, error.to_string())),
     }
     findings.push(elf_loader(host));
-    findings.push(root(host));
+    findings.push(root(host, root_requested));
     findings
 }
 
 fn elf_loader(host: &dyn Host) -> Finding {
-    match crate::home::home_control(host, &["get"]) {
-        Ok(_) => Finding::new("ELF loader", Status::Passed, "a Rust library runs through the .NET host as the SDK user"),
+    match crate::home::home_control(host, &["check"]) {
+        Ok(state) => {
+            let libraries = state.get("libraries").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let symbols = state.get("symbols").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            Finding::new(
+                "ELF loader",
+                Status::Passed,
+                format!("a Rust library runs through the .NET host, and opens {libraries} system libraries with {symbols} functions"),
+            )
+        }
         Err(error) => Finding::new("ELF loader", Status::Failed, error.to_string()),
     }
 }
 
 // A check without `--root` must not start a root session.
-fn root(host: &dyn Host) -> Finding {
+fn root(host: &dyn Host, requested: bool) -> Finding {
     match host.has_root() {
         Ok(true) => Finding::new("Root", Status::Passed, "the root session works"),
+        Ok(false) if requested => {
+            Finding::new("Root", Status::Failed, "the root session did not start. The TV can need another root method")
+        }
         Ok(false) => {
             Finding::new("Root", Status::NotChecked, "only SSH, Firewall and the full setup need root. They try it before the download")
         }
+        Err(error) if requested => Finding::new("Root", Status::Failed, error.to_string()),
         Err(error) => Finding::new("Root", Status::Warning, error.to_string()),
     }
 }
 
 /// Stops an install on a TV that cannot run it, and shows only the warnings that matter for the package.
 pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
-    let findings = run_for(host, package.name == "atl");
+    let findings = run_for(host, package.name == "atl", false);
     require(&findings)?;
     let known = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Passed);
     if package.root && !known && !host.has_root()? {
@@ -282,7 +338,7 @@ mod tests {
 
     impl Default for MockHost {
         fn default() -> MockHost {
-            MockHost { home: Ok(r#"{"home":"org.example.home","autostart":1,"startup_appid":null,"cold_boot":null}"#), root: Ok(false) }
+            MockHost { home: Ok(r#"{"libraries":18,"symbols":120}"#), root: Ok(false) }
         }
     }
 
@@ -335,19 +391,25 @@ mod tests {
     fn elf_loader_passes_or_fails_with_the_helper_answer() {
         let finding = elf_loader(&MockHost::default());
         assert_eq!(finding.status, Status::Passed, "{finding:?}");
-        let host = MockHost { home: Err("the Home helper is not readable"), ..Default::default() };
+        assert!(finding.text.contains("18 system libraries"), "{}", finding.text);
+        let host = MockHost { home: Err("a library is not readable"), ..Default::default() };
         let finding = elf_loader(&host);
         assert_eq!(finding.status, Status::Failed);
-        assert_eq!(finding.text, "the Home helper is not readable");
+        assert_eq!(finding.text, "a library is not readable");
     }
 
     #[test]
     fn root_passes_only_when_the_session_has_root() {
-        let finding = root(&MockHost { root: Ok(true), ..Default::default() });
+        let finding = root(&MockHost { root: Ok(true), ..Default::default() }, false);
         assert_eq!(finding.status, Status::Passed);
-        let finding = root(&MockHost { root: Ok(false), ..Default::default() });
+        let finding = root(&MockHost { root: Ok(false), ..Default::default() }, false);
         assert_eq!(finding.status, Status::NotChecked);
-        let finding = root(&MockHost { root: Err("the TV refuses the session"), ..Default::default() });
+        let finding = root(&MockHost { root: Ok(false), ..Default::default() }, true);
+        assert_eq!(finding.status, Status::Failed);
+        let finding = root(&MockHost { root: Err("the TV refuses the session"), ..Default::default() }, true);
+        assert_eq!(finding.status, Status::Failed);
+        assert_eq!(finding.text, "the TV refuses the session");
+        let finding = root(&MockHost { root: Err("the TV refuses the session"), ..Default::default() }, false);
         assert_eq!(finding.status, Status::Warning);
         assert_eq!(finding.text, "the TV refuses the session");
     }
@@ -362,6 +424,9 @@ mod tests {
             "time=1800000100",
             "screen=1",
             "wayland=yes",
+            "host.corerun=yes",
+            "host.dotnet=yes",
+            "host.corerun-label=_",
             "package=io.github.tizenforge.atl 0.1.0",
             "database=yes",
             "end=yes",
@@ -405,6 +470,22 @@ mod tests {
         assert_eq!(status(&hard_float, "Libraries"), Status::Failed);
         let full = facts(|line| Some(if line.starts_with("free=") { "free=1000".into() } else { line.into() }));
         assert_eq!(status(&full, "Space"), Status::Failed);
+    }
+
+    #[test]
+    fn a_switch_host_without_corerun_or_floor_label_warns() {
+        let no_corerun = facts(|line| {
+            if line.starts_with("host.corerun") {
+                None
+            } else if line == "host.dotnet=yes" {
+                Some("host.dotnet=yes\nhost.inhouse=yes".into())
+            } else {
+                Some(line.into())
+            }
+        });
+        assert_eq!(status(&no_corerun, "Switch host"), Status::Warning);
+        let wrong_label = facts(|line| Some(line.replace("host.corerun-label=_", "host.corerun-label=System")));
+        assert_eq!(status(&wrong_label, "Switch host"), Status::Warning);
     }
 
     #[test]

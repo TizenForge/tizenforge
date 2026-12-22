@@ -86,8 +86,10 @@ pub enum Commands {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// [SDB] Check if the TV can run TizenForge. This installs nothing
+    /// [SDB] Check if the TV can run TizenForge. --root also tests the root session. This installs nothing
     Check {
+        #[command(flatten)]
+        root: Root,
         /// The IP address of the TV (default: the saved address)
         address: Option<String>,
     },
@@ -407,12 +409,12 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let address = crate::setup::resolve_host(address)?;
             crate::setup::reset(address, dry_run, yes, apps)
         }
-        Commands::Check { address } => {
+        Commands::Check { root, address } => {
             let address = crate::setup::resolve_host(address)?;
-            let session = Session::new(address.clone());
+            let session = if root.root { Session::with_root(address.clone()) } else { Session::new(address.clone()) };
             crate::setup::check_link(&address, &session)?;
             crate::config::save_host(&address)?;
-            let findings = check::run(&session);
+            let findings = check::run_with_root(&session, root.root);
             println!("The TV at {address} accepts this PC.");
             for finding in &findings {
                 println!("{}", finding.line());
