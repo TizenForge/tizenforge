@@ -366,6 +366,11 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     eprintln!("tizenforge: installing {} {}", package.title, package.version);
     let out = install::install_or_ask(session, &path, options, || root_session(session.host()))?;
+    if package.name == "launcher"
+        && let Err(error) = crate::home::offer(session, &package.id, &package.title, options.confirm)
+    {
+        eprintln!("tizenforge: the package is installed, but the home screen did not change: {error}");
+    }
     if package.name == "sshd" {
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
         if !keys.is_empty() {

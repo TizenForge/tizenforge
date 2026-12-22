@@ -2,6 +2,7 @@
 
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
+- `tizenforge install launcher` installs the Launcher without root. In a terminal, it asks if the Launcher becomes your home screen. In a script, it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
 - `tizenforge uninstall <pkg>` uninstalls a package without a backup. Apps that TizenForge System installed on the TV and Firewall need `--root`.
 

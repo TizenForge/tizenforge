@@ -1,5 +1,6 @@
 use crate::error::{Error, Result};
 use crate::hint::again;
+use crate::install::Confirm;
 use crate::paths::SDK_TMP;
 use crate::session::{Host, payload, quote as q};
 use rand_core::{OsRng, RngCore};
@@ -129,6 +130,33 @@ pub fn choose(host: &dyn Host, state: &Value, target: &str) -> Result<Option<Val
     add_choice(host, state.clone()).map(Some)
 }
 
+/// After an install, offers the app as the Home app. This needs no root, except when Startup is the Home app.
+/// `ask` is `None` without a terminal.
+pub fn offer(host: &dyn Host, app: &str, title: &str, ask: Option<Confirm>) -> Result<()> {
+    let state = add_choice(host, home_control(host, &["get"])?)?;
+    if [&state["home"], &state["chosen"]].iter().any(|value| value.as_str() == Some(app)) {
+        return Ok(());
+    }
+    let startup = startup_of(&state).is_some();
+    let command = format!("tizenforge home set {}{app}", if startup { "--root " } else { "" });
+    let ask = match ask {
+        Some(ask) if !startup || host.has_root()? => ask,
+        _ => {
+            eprintln!("To use {title} as your home screen:\n  {command}");
+            return Ok(());
+        }
+    };
+    if !ask(&format!("Use {title} as your home screen?"))? {
+        eprintln!("The home screen stays the same. To change it later:\n  {command}");
+        return Ok(());
+    }
+    if choose(host, &state, app)?.is_none() {
+        home_control(host, &["set", app])?;
+    }
+    eprintln!("{title} is your home screen now. Press the Home key of the remote to open it.");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +254,23 @@ mod tests {
         let state = serde_json::json!({"home": "org.example.system.startup"});
         assert_eq!(add_choice(&host, state.clone()).unwrap()["chosen"], Value::Null);
         assert!(choose(&host, &state, "org.example.other").unwrap_err().to_string().contains("needs root"));
+    }
+
+    #[test]
+    fn an_install_offers_the_home_screen_and_changes_it_only_after_a_yes() {
+        let offered = |home: &str, ask: Option<Confirm>| {
+            let output = format!(r#"{{"ok":true,"state":{{"home":"{home}"}}}}"#);
+            let host = MockHost { pushes: Default::default(), commands: Default::default(), output };
+            offer(&host, "org.example.new", "New", ask).unwrap();
+            let commands = host.commands.borrow();
+            commands.iter().any(|command| command.ends_with(" set org.example.new"))
+        };
+        assert!(offered("com.samsung.home", Some(|_| Ok(true))));
+        assert!(!offered("com.samsung.home", Some(|_| Ok(false))) && !offered("com.samsung.home", None));
+        let never: Confirm = |_| panic!("no question is necessary");
+        assert!(!offered("org.example.new", Some(never)));
+        // Startup needs root, and this session has none.
+        assert!(!offered("org.example.system.startup", Some(never)));
     }
 
     #[test]
