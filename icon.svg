@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>TizenForge · cli</title>
+  <rect rx="12" width="64" height="64" fill="#16181C"/>
+  <g fill="#FF591A">
+    <path fill-rule="evenodd" d="M14 13H50Q57 13 57 20V44Q57 51 50 51H14Q7 51 7 44V20Q7 13 14 13Z M14 21H23L31.8 32L23 43H14L22.8 32Z M29 43L34.6 36H49V43Z"/>
+  </g>
+</svg>

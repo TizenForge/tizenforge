@@ -1,0 +1,7 @@
+result
+result-*
+/.idea/
+.batch/
+/.env
+/target
+__pycache__/

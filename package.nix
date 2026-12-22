@@ -1,0 +1,66 @@
+{
+  lib,
+  rustPlatform,
+  makeWrapper,
+  sign,
+  util-linux,
+  payload,
+  platformSetup,
+  bootSetup,
+  gnutar,
+  coreutils,
+  iproute2,
+}:
+rustPlatform.buildRustPackage {
+  pname = "tizenforge";
+  version = "0.1.0";
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [
+      ./Cargo.toml
+      ./Cargo.lock
+      ./rustfmt.toml
+      ./crates
+    ];
+  };
+  cargoLock.lockFile = ./Cargo.lock;
+  cargoBuildFlags = [
+    "--package"
+    "tizenforge"
+  ];
+  cargoTestFlags = [
+    "--package"
+    "tizenforge"
+  ];
+  nativeBuildInputs = [
+    makeWrapper
+    gnutar
+  ];
+  postPatch = platformSetup + bootSetup;
+  doCheck = true;
+  postInstall = ''
+    wrapProgram $out/bin/tizenforge \
+      --set TIZENFORGE_PAYLOAD_DIR ${payload} \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          sign
+        ]
+      } \
+      --suffix PATH : ${
+        lib.makeBinPath [
+          util-linux
+          gnutar
+          coreutils
+          iproute2
+        ]
+      }
+  '';
+  meta = {
+    mainProgram = "tizenforge";
+    license = with lib.licenses; [
+      gpl3Only
+      mit
+      unlicense
+    ];
+  };
+}

@@ -1,0 +1,99 @@
+{
+  "owner": "TizenForge",
+  "packages": [
+    {
+      "name": "system",
+      "title": "TizenForge System",
+      "id": "io.github.tizenforge.system",
+      "repo": "system",
+      "version": "0.1.0",
+      "optional": false
+    },
+    {
+      "name": "launcher",
+      "title": "TizenForge Launcher",
+      "id": "io.github.tizenforge.launcher",
+      "repo": "launcher",
+      "version": "0.1.0",
+      "optional": false
+    },
+    {
+      "name": "firewall",
+      "title": "TizenForge Firewall",
+      "id": "io.github.tizenforge.firewall",
+      "repo": "firewall",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "only the apps that you allow get network access"
+    },
+    {
+      "name": "sshd",
+      "title": "TizenForge SSH",
+      "id": "io.github.tizenforge.sshd",
+      "repo": "sshd",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "root shell and file access from your PC, only with your public keys"
+    },
+    {
+      "name": "python3",
+      "title": "Python 3 with pip for TizenForge SSH",
+      "id": "io.github.tizenforge.sshd.tools.python3",
+      "repo": "sshd",
+      "attr": "python3",
+      "version": "0.1.0",
+      "optional": true,
+      "requires": "sshd",
+      "about": "the python3 and pip commands in SSH sessions; needs TizenForge SSH"
+    },
+    {
+      "name": "strace",
+      "title": "strace for TizenForge SSH",
+      "id": "io.github.tizenforge.sshd.tools.strace",
+      "repo": "sshd",
+      "attr": "strace",
+      "version": "0.1.0",
+      "optional": true,
+      "requires": "sshd",
+      "about": "the strace command in SSH sessions; needs TizenForge SSH"
+    },
+    {
+      "name": "hdmi",
+      "title": "TizenForge HDMI Passthrough",
+      "id": "io.github.tizenforge.addons.hdmi",
+      "repo": "addons",
+      "attr": "hdmi",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "DTS from an HDMI input to an eARC receiver; not tested with a receiver"
+    },
+    {
+      "name": "usb-ethernet",
+      "title": "TizenForge USB Ethernet",
+      "id": "io.github.tizenforge.addons.usb-ethernet",
+      "repo": "addons",
+      "attr": "usb-ethernet",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "a USB network adapter as the wired connection; not tested with an adapter"
+    },
+    {
+      "name": "atl",
+      "title": "Android runtime (ATL)",
+      "id": "io.github.tizenforge.atl",
+      "repo": "android-translation-layer",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "necessary to install and run Android apps (APK files)"
+    },
+    {
+      "name": "retro",
+      "title": "TizenForge Retro example (240p Test Suite)",
+      "id": "io.github.tizenforge.rom.240p",
+      "repo": "retro",
+      "version": "0.1.0",
+      "optional": true,
+      "about": "an example game package"
+    }
+  ]
+}

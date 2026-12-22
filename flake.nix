@@ -1,0 +1,228 @@
+{
+  description = "tizenforge: set up your TV and install apps from your Linux terminal";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    loader = {
+      url = "git+https://github.com/TizenForge/loader.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    platform.url = "git+https://github.com/TizenForge/platform.git";
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      loader,
+      platform,
+    }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      platformSource = platform.outPath;
+      loaderSource = loader.outPath;
+      # Copy the platform crates that the lock file uses into a platform workspace of their own.
+      platformSetupFor = pkgs: ''
+          mkdir -p ../platform
+          ${pkgs.lib.getExe pkgs.python3} - <<'PYGEN'
+        import json
+        import re
+        import shutil
+        import tomllib
+        from pathlib import Path
+
+        source = Path("${platformSource}")
+        platform = Path("../platform")
+        crates = platform / "crates"
+        crates.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "Cargo.toml", platform / "Cargo.toml")
+        locked = {package["name"] for package in tomllib.loads(Path("Cargo.lock").read_text())["package"]}
+        members = []
+        for crate in sorted((source / "crates").iterdir()):
+            manifest = crate / "Cargo.toml"
+            if not manifest.is_file():
+                continue
+            if tomllib.loads(manifest.read_text())["package"]["name"] not in locked:
+                continue
+            shutil.copytree(crate, crates / crate.name)
+            members.append(f"crates/{crate.name}")
+        path = platform / "Cargo.toml"
+        text = path.read_text()
+        for key in ("members", "default-members"):
+            text, count = re.subn(rf"(?m)^{key}\s*=\s*\[[^\]]*\]", f"{key} = {json.dumps(members)}", text, count=1)
+            assert count == 1, key
+        path.write_text(text)
+        PYGEN
+          chmod -R u+w ../platform
+      '';
+      # Copy the loader crates that the lock file uses into a loader workspace of their own.
+      loaderSetupFor = pkgs: ''
+          mkdir -p ../loader
+          ${pkgs.lib.getExe pkgs.python3} - <<'PYGEN'
+        import json
+        import re
+        import shutil
+        import tomllib
+        from pathlib import Path
+
+        source = Path("${loaderSource}")
+        loader = Path("../loader")
+        crates = loader / "crates"
+        crates.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "Cargo.toml", loader / "Cargo.toml")
+        locked = {package["name"] for package in tomllib.loads(Path("Cargo.lock").read_text())["package"]}
+        members = []
+        for crate in sorted((source / "crates").iterdir()):
+            manifest = crate / "Cargo.toml"
+            if not manifest.is_file():
+                continue
+            if tomllib.loads(manifest.read_text())["package"]["name"] not in locked:
+                continue
+            shutil.copytree(crate, crates / crate.name)
+            members.append(f"crates/{crate.name}")
+        path = loader / "Cargo.toml"
+        text = path.read_text()
+        text, count = re.subn(r"(?m)^members\s*=\s*\[[^\]]*\]", f"members = {json.dumps(members)}", text, count=1)
+        assert count == 1, "members"
+        text = re.sub(r"(?ms)^\[workspace\.dependencies\]\n.*?(?=^\[)", "", text, count=1)
+        path.write_text(text)
+        PYGEN
+          chmod -R u+w ../loader
+      '';
+      buildFor =
+        pkgs:
+        let
+          system = pkgs.stdenv.hostPlatform.system;
+          loaderLib = loader.libs.${system} or loader.lib;
+          loaderPackages = loader.packages.${system};
+          platformSetup = platformSetupFor pkgs;
+          bootSetup = loaderSetupFor pkgs;
+          tizenforge-home-control = pkgs.callPackage ./crates/tizenforge-home-control/package.nix {
+            inherit (loaderPackages) rustc-cross;
+            inherit (loaderLib) tv toolchain;
+            inherit platformSetup bootSetup;
+          };
+          payload = pkgs.runCommand "tizenforge-payload" { } ''
+            mkdir -p $out/res/app
+            cp ${loaderPackages.root-payload}/TizenForge.Loader.dll $out/
+            cp ${loaderPackages.root-payload}/libtfloader.so $out/
+            cp ${loaderPackages.root-payload}/libtizenforge_root_archive.so $out/res/app/
+            cp ${loaderPackages.root-payload}/libtizenforge_root_session.so $out/res/app/
+            cp ${tizenforge-home-control}/libtizenforge_home_control.so $out/res/app/
+          '';
+          packageWith =
+            arguments:
+            pkgs.callPackage ./package.nix (
+              {
+                inherit
+                  payload
+                  platformSetup
+                  bootSetup
+                  ;
+                inherit (loaderPackages) sign;
+                inherit (loaderPackages.rustc-cross) rustPlatform;
+              }
+              // arguments
+            );
+        in
+        {
+          inherit
+            pkgs
+            tizenforge-home-control
+            payload
+            ;
+          tizenforge = packageWith { };
+          tizenforge-static = pkgs.callPackage ./static.nix {
+            inherit (loaderPackages) rustc-cross;
+            inherit payload platformSetup bootSetup;
+            licenseScript = "${loader}/nix/licenses/third-party.py";
+            rootMetadata = loaderPackages.root-payload.metadata;
+          };
+        };
+      outputsFor =
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          built = buildFor pkgs;
+          inherit (built)
+            tizenforge-home-control
+            payload
+            tizenforge
+            tizenforge-static
+            ;
+          tizenforge-clippy = tizenforge.overrideAttrs {
+            pname = "tizenforge-clippy";
+            buildPhase = ''
+              runHook preBuild
+              cargo clippy --offline --package tizenforge --all-targets -- -D warnings
+              cargo fmt --check
+              runHook postBuild
+            '';
+            doCheck = false;
+            installPhase = "mkdir -p $out";
+          };
+          tizenforge-home-control-tests = loader.packages.${system}.rustc-cross.rustPlatform.buildRustPackage {
+            pname = "tizenforge-home-control-tests";
+            version = "0.1.0";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+              ];
+            };
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [
+              "--package"
+              "tizenforge-home-control"
+            ];
+            cargoTestFlags = [
+              "--package"
+              "tizenforge-home-control"
+            ];
+            postPatch = platformSetupFor pkgs + loaderSetupFor pkgs;
+            doCheck = true;
+            installPhase = "mkdir -p $out";
+          };
+        in
+        {
+          packages.${system} = {
+            default = tizenforge;
+            inherit
+              tizenforge
+              tizenforge-static
+              tizenforge-clippy
+              ;
+            tizenforge-payload = payload;
+            inherit tizenforge-home-control;
+          };
+
+          checks.${system} = {
+            inherit
+              tizenforge
+              tizenforge-clippy
+              tizenforge-home-control
+              tizenforge-home-control-tests
+              ;
+          };
+
+          formatter.${system} = pkgs.nixfmt;
+        };
+      perSystem = map outputsFor systems;
+      merged = nixpkgs.lib.foldl' nixpkgs.lib.recursiveUpdate { } perSystem;
+    in
+    merged
+    // {
+      lib = {
+        tizenforge =
+          {
+            pkgs ? nixpkgs.legacyPackages.x86_64-linux,
+          }:
+          (buildFor pkgs).tizenforge;
+      };
+    };
+}

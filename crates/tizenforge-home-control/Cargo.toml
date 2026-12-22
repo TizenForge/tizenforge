@@ -1,0 +1,24 @@
+[package]
+name = "tizenforge-home-control"
+description = "Home application helper for tizenforge on Samsung Tizen TVs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tizenforge_home_control"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tizenforge-app.workspace = true
+tizenforge-packages.workspace = true
+tizenforge-system.workspace = true

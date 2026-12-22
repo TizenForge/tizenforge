@@ -1,0 +1,57 @@
+use std::fmt;
+
+/// A user-facing tizenforge error.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// A command, validation or TV error.
+    Message(String),
+    /// The SDB link or TV session transport failed.
+    Link(String),
+    /// A local file or socket operation failed.
+    Io(std::io::Error),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl Error {
+    pub fn message(text: impl Into<String>) -> Error {
+        Error::Message(text.into())
+    }
+
+    pub fn link(host: &str, cause: impl fmt::Display) -> Error {
+        Error::Link(format!("the SDB link to {host} failed: {cause}"))
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Message(text) | Error::Link(text) => f.write_str(text),
+            Error::Io(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Error {
+        Error::Io(error)
+    }
+}
+
+pub fn tail_chars(text: &str, count: usize) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    if chars.len() > count {
+        chars.drain(..chars.len() - count);
+    }
+    chars.into_iter().collect()
+}

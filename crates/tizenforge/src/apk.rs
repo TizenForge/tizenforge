@@ -1,0 +1,302 @@
+//! Android apps through the Android Translation Layer (ATL): the wrapper TPK and the ATL runtime package.
+
+use crate::error::{Error, Result};
+use crate::install::install_package;
+use crate::session::{Host, quote as q};
+use serde::Serialize;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const DEFAULT_ATL: &str = "github:tizenforge/android-translation-layer/tizen";
+pub const RUNTIME_PACKAGE: &str = "io.github.tizenforge.atl";
+pub const RUNTIME_ROOT: &str = "/opt/usr/apps/io.github.tizenforge.atl/shared/res";
+const BUILD_ID: &str = "unsigned/shared/res/build-id";
+/// The package ID of a wrapper is the Android package name. A wrapper has its APK as `shared/res/app/<package ID>.apk`.
+const WRAPPERS_SCRIPT: &str = r#"for d in /opt/usr/apps/*; do p=${d##*/}; [ -f "$d/shared/res/app/$p.apk" ] && echo "$p"; done; true"#;
+
+/// Returns true when the package is the wrapper of an Android app.
+pub fn is_wrapper(host: &dyn Host, package: &str) -> Result<bool> {
+    let apk = format!("/opt/usr/apps/{package}/shared/res/app/{package}.apk");
+    Ok(host.run(&format!("[ -f {} ] && echo wrapper; true", q(&apk)), 30, false)?.trim() == "wrapper")
+}
+
+/// The package IDs of the Android apps on the TV.
+pub fn wrappers(host: &dyn Host) -> Result<Vec<String>> {
+    let output = host.run(WRAPPERS_SCRIPT, 30, true)?;
+    Ok(output.lines().map(str::trim).filter(|id| crate::validate::valid_id(id)).map(str::to_string).collect())
+}
+
+fn has_apk_extension(path: &Path) -> bool {
+    path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("apk"))
+}
+
+/// Returns true for a file with the extension .apk. Such a file must be a ZIP file with `AndroidManifest.xml`.
+pub fn is_apk(path: &Path) -> Result<bool> {
+    if !has_apk_extension(path) {
+        return Ok(false);
+    }
+    let file = File::open(path)?;
+    let archive = zip::ZipArchive::new(file).map_err(|error| Error::message(format!("{} is not an APK: {error}", path.display())))?;
+    let mut names = archive.file_names();
+    let has_manifest = names.try_fold(false, |found, name| name.map(|name| found || name == "AndroidManifest.xml"));
+    if !has_manifest.map_err(|error| Error::message(format!("{} is not an APK: {error}", path.display())))? {
+        return Err(Error::message(format!("{} is not an APK: it has no AndroidManifest.xml", path.display())));
+    }
+    Ok(true)
+}
+
+/// Makes a relative path in a flake reference absolute, because `builtins.getFlake` accepts only absolute paths.
+pub fn resolve_flake_ref(reference: &str, cwd: &Path) -> String {
+    let absolute = |path: &str| -> PathBuf {
+        let joined = cwd.join(path);
+        fs::canonicalize(&joined).unwrap_or(joined)
+    };
+    if let Some(rest) = reference.strip_prefix("path:") {
+        let (path, query) = rest.split_once('?').map_or((rest, None), |(path, query)| (path, Some(query)));
+        if path.starts_with('/') {
+            return reference.to_string();
+        }
+        let path = absolute(path).to_string_lossy().into_owned();
+        return match query {
+            Some(query) => format!("path:{path}?{query}"),
+            None => format!("path:{path}"),
+        };
+    }
+    if reference.starts_with('.') || reference.starts_with('/') {
+        let path = absolute(reference);
+        let scheme = if path.join(".git").exists() { "git+file://" } else { "path:" };
+        return format!("{scheme}{}", path.to_string_lossy());
+    }
+    reference.to_string()
+}
+
+/// A Nix string literal. JSON escapes cover Nix except for the interpolation `${`.
+pub fn nix_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a string serializes").replace("${", "\\${")
+}
+
+/// The only place that knows the ATL interface for a wrapper. Keep it in step with `lib.wrapApk` of ATL.
+pub fn wrapper_expr(atl: &str, apk: &Path) -> String {
+    format!("(builtins.getFlake {}).lib.wrapApk {{ apk = /. + {}; }}", nix_string(atl), nix_string(&apk.to_string_lossy()))
+}
+
+pub fn wrapper_build_args(atl: &str, apk: &Path) -> Vec<String> {
+    ["build", "--no-link", "--print-out-paths", "--impure", "--expr"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .chain([wrapper_expr(atl, apk)])
+        .collect()
+}
+
+pub fn runtime_build_args(atl: &str) -> Vec<String> {
+    ["build", "--no-link", "--print-out-paths"].iter().map(|arg| arg.to_string()).chain([format!("{atl}#default")]).collect()
+}
+
+/// Runs nix with the arguments and returns the output paths.
+pub fn nix_build(args: &[String], extra: &[String]) -> Result<Vec<PathBuf>> {
+    let mut command = Command::new("nix");
+    command.args(args).args(extra).stdout(Stdio::piped());
+    let output = command.output().map_err(|error| Error::message(format!("nix build failed: {error}")))?;
+    if !output.status.success() {
+        let code = output.status.code().map(|code| code.to_string()).unwrap_or_else(|| "signal".to_string());
+        return Err(Error::message(format!("nix build failed with exit code {code}")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).split_whitespace().map(PathBuf::from).collect())
+}
+
+/// Returns the one .tpk file in the output paths.
+pub fn single_tpk(paths: &[PathBuf], what: &str) -> Result<PathBuf> {
+    let mut packages = Vec::new();
+    for path in paths {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                let entry_path = entry.path();
+                if entry_path.extension().and_then(|value| value.to_str()) == Some("tpk") {
+                    packages.push(entry_path);
+                }
+            }
+        }
+    }
+    packages.sort();
+    if packages.len() != 1 {
+        return Err(Error::message(format!("{what} must build one .tpk file, and it builds {}", packages.len())));
+    }
+    Ok(packages.remove(0))
+}
+
+pub struct Runtime {
+    pub tpk: PathBuf,
+    pub build_id: String,
+}
+
+pub fn build_runtime(atl: &str, extra: &[String]) -> Result<Runtime> {
+    let paths = nix_build(&runtime_build_args(atl), extra)?;
+    let tpk = single_tpk(&paths, &format!("{atl}#default"))?;
+    let file = paths.iter().map(|path| path.join(BUILD_ID)).find(|path| path.is_file());
+    let file = file.ok_or_else(|| Error::message(format!("{atl}#default has no {BUILD_ID}")))?;
+    let build_id = fs::read_to_string(&file)?.trim().to_string();
+    if build_id.is_empty() {
+        return Err(Error::message(format!("{} is empty", file.display())));
+    }
+    Ok(Runtime { tpk, build_id })
+}
+
+pub fn build_wrapper(atl: &str, apk: &Path, extra: &[String]) -> Result<PathBuf> {
+    let apk = fs::canonicalize(apk)?;
+    let paths = nix_build(&wrapper_build_args(atl, &apk), extra)?;
+    single_tpk(&paths, &format!("the wrapper of {}", apk.display()))
+}
+
+/// A missing file, an error text or another build gives a new install.
+pub fn runtime_needs_install(tv: &str, local: &str) -> bool {
+    let tv = tv.trim();
+    tv.is_empty() || !tv.chars().all(|ch| ch.is_ascii_alphanumeric()) || tv != local.trim()
+}
+
+pub fn build_id_script() -> String {
+    format!("cat {} 2>/dev/null; true", q(&format!("{RUNTIME_ROOT}/build-id")))
+}
+
+fn tv_build_id(host: &dyn Host, root: bool) -> Result<String> {
+    if root { host.run(&build_id_script(), 30, false) } else { host.sdb_service(&format!("shell:0 {}", build_id_script()), 30) }
+}
+
+#[derive(Debug, Serialize)]
+pub struct RuntimeState {
+    pub build_id: String,
+    pub installed: bool,
+}
+
+/// Installs the ATL runtime package when the TV has no runtime or another build.
+pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>, root: bool) -> Result<RuntimeState> {
+    let tv = tv_build_id(host, root)?;
+    let installed = runtime_needs_install(&tv, &runtime.build_id);
+    if installed {
+        eprintln!("tizenforge: installing the ATL runtime {}", runtime.build_id);
+        install_package(host, &runtime.tpk, sign_dir, root)?;
+    }
+    Ok(RuntimeState { build_id: runtime.build_id.clone(), installed })
+}
+
+/// Builds the wrapper TPK and the runtime, and installs the runtime if necessary. Returns the wrapper TPK.
+pub fn prepare(
+    host: &dyn Host,
+    apk: &Path,
+    atl: &str,
+    sign_dir: Option<&str>,
+    root: bool,
+    extra: &[String],
+) -> Result<(PathBuf, RuntimeState)> {
+    let cwd = std::env::current_dir()?;
+    let atl = resolve_flake_ref(atl, &cwd);
+    let wrapper = build_wrapper(&atl, apk, extra)?;
+    let runtime = build_runtime(&atl, extra)?;
+    let state = ensure_runtime(host, &runtime, sign_dir, root)?;
+    Ok((wrapper, state))
+}
+
+#[derive(Debug, Serialize)]
+pub struct InstallResult {
+    pub package: String,
+    pub atl: RuntimeState,
+    pub install: String,
+}
+
+pub fn install(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>) -> Result<InstallResult> {
+    let root = host.has_root()?;
+    let (wrapper, atl) = prepare(host, apk, atl, sign_dir, root, &[])?;
+    let (package, _) = crate::install::package_ids(&wrapper)?;
+    let install = crate::install::install(host, &wrapper, sign_dir)?;
+    Ok(InstallResult { package, atl, install })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn archive(folder: &Path, name: &str, entries: &[&str]) -> PathBuf {
+        let path = folder.join(name);
+        let mut writer = zip::ZipWriter::new(File::create(&path).unwrap());
+        for entry in entries {
+            writer.start_file(*entry, SimpleFileOptions::default()).unwrap();
+            writer.write_all(b"x").unwrap();
+        }
+        writer.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn an_apk_needs_the_extension_and_the_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(is_apk(&archive(tmp.path(), "a.apk", &["AndroidManifest.xml", "classes.dex"])).unwrap());
+        assert!(is_apk(&archive(tmp.path(), "B.APK", &["AndroidManifest.xml"])).unwrap());
+        assert!(!is_apk(&archive(tmp.path(), "a.tpk", &["AndroidManifest.xml"])).unwrap());
+        let error = is_apk(&archive(tmp.path(), "c.apk", &["classes.dex"])).unwrap_err().to_string();
+        assert!(error.contains("no AndroidManifest.xml"), "{error}");
+        let text = tmp.path().join("d.apk");
+        fs::write(&text, "text").unwrap();
+        assert!(is_apk(&text).unwrap_err().to_string().contains("not an APK"));
+    }
+
+    #[test]
+    fn relative_flake_paths_become_absolute() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = fs::canonicalize(tmp.path()).unwrap();
+        fs::create_dir_all(cwd.join("atl/.git")).unwrap();
+        fs::create_dir_all(cwd.join("plain")).unwrap();
+        let base = cwd.to_string_lossy();
+        assert_eq!(resolve_flake_ref("path:atl", &cwd), format!("path:{base}/atl"));
+        assert_eq!(resolve_flake_ref("path:./atl?dir=x", &cwd), format!("path:{base}/atl?dir=x"));
+        assert_eq!(resolve_flake_ref("./atl", &cwd), format!("git+file://{base}/atl"));
+        assert_eq!(resolve_flake_ref("plain", &cwd), "plain");
+        assert_eq!(resolve_flake_ref("./plain", &cwd), format!("path:{base}/plain"));
+        assert_eq!(resolve_flake_ref("path:/abs", &cwd), "path:/abs");
+        assert_eq!(resolve_flake_ref(DEFAULT_ATL, &cwd), DEFAULT_ATL);
+    }
+
+    #[test]
+    fn the_wrapper_build_calls_wrap_apk() {
+        let args = wrapper_build_args("path:/src/atl", Path::new("/apps/my app.apk"));
+        assert_eq!(
+            args,
+            [
+                "build",
+                "--no-link",
+                "--print-out-paths",
+                "--impure",
+                "--expr",
+                r#"(builtins.getFlake "path:/src/atl").lib.wrapApk { apk = /. + "/apps/my app.apk"; }"#,
+            ]
+        );
+        assert_eq!(runtime_build_args(DEFAULT_ATL), ["build", "--no-link", "--print-out-paths", &format!("{DEFAULT_ATL}#default")]);
+    }
+
+    #[test]
+    fn nix_strings_escape_quotes_and_interpolation() {
+        assert_eq!(nix_string(r#"/a"b\c${d}"#), r#""/a\"b\\c\${d}""#);
+    }
+
+    #[test]
+    fn the_runtime_installs_only_for_another_build() {
+        assert!(!runtime_needs_install("0123abcd\n", "0123abcd"));
+        assert!(runtime_needs_install("", "0123abcd"));
+        assert!(runtime_needs_install("0123abce", "0123abcd"));
+        assert!(runtime_needs_install("cat: no such file", "cat"));
+        assert!(build_id_script().contains("/opt/usr/apps/io.github.tizenforge.atl/shared/res/build-id"));
+    }
+
+    #[test]
+    fn one_tpk_is_necessary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        fs::create_dir(&out).unwrap();
+        assert!(single_tpk(std::slice::from_ref(&out), "x").is_err());
+        fs::write(out.join("a.tpk"), "").unwrap();
+        assert_eq!(single_tpk(std::slice::from_ref(&out), "x").unwrap(), out.join("a.tpk"));
+        fs::write(out.join("b.tpk"), "").unwrap();
+        assert!(single_tpk(&[out], "x").unwrap_err().to_string().contains("builds 2"));
+    }
+}

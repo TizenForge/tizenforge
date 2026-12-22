@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # The Marvin timing attack needs many timed private-key operations on data from the attacker. tizenforge-root-core
+    # signs only its own launch packages, locally. rsa 0.10 fixes it.
+    { id = "RUSTSEC-2023-0071", reason = "rsa signs only local launch packages; move to rsa 0.10" },
+]

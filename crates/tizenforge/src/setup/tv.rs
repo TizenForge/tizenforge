@@ -1,0 +1,192 @@
+//! Reads the identity of the TV and finds the cause of a failed SDB connection.
+
+use crate::error::Result;
+use crate::session::Host;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::time::Duration;
+
+pub const SDB_PORT: u16 = 26101;
+/// The firmware of the TV that the project tests.
+pub const TESTED_FIRMWARE: &str = "T-PTMCDEUC-2000.2";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TvInfo {
+    /// The model code of the firmware, for example `T-PTMCDEUC`.
+    pub model: String,
+    /// The Tizen version, for example `7.0.0`.
+    pub tizen: String,
+    /// The firmware version, for example `T-PTMCDEUC-2000.2`.
+    pub firmware: String,
+    /// The SoC name of the device tree.
+    #[serde(default)]
+    pub board: String,
+}
+
+/// Prints the product file, the OS release file and the device tree model.
+pub const INFO_SCRIPT: &str = "cat /etc/prd_info.ini 2>/dev/null; echo; cat /etc/os-release 2>/dev/null; echo; printf 'Board=%s\\n' \"$(tr -d '\\0' < /proc/device-tree/model 2>/dev/null)\"";
+
+fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == key).then(|| value.trim().trim_end_matches(';').trim_matches('"').trim())
+    })
+}
+
+pub fn parse_info(text: &str) -> TvInfo {
+    TvInfo {
+        model: field(text, "Model").unwrap_or("").to_string(),
+        tizen: field(text, "VERSION_ID").unwrap_or("").to_string(),
+        firmware: field(text, "Version").unwrap_or("").to_string(),
+        board: field(text, "Board").unwrap_or("").to_string(),
+    }
+}
+
+/// Reads the identity as the SDK user, so it needs no root.
+pub fn read_info(host: &dyn Host) -> Result<TvInfo> {
+    let output = host.run_sdk_output(INFO_SCRIPT, 60)?;
+    Ok(parse_info(&output.output))
+}
+
+/// Reads the DUID with the SDB shell, which needs no root.
+pub fn read_duid(host: &dyn Host) -> Option<String> {
+    let output = host.sdb_service("shell:0 getduid", 30).ok()?;
+    let duid = output.trim().lines().last()?.trim().to_string();
+    (!duid.is_empty() && duid.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(duid)
+}
+
+pub fn duid_hash(duid: &str) -> String {
+    hex::encode(Sha256::digest(duid.as_bytes()))[..16].to_string()
+}
+
+/// The address of the PC on the route to the TV. Developer Mode on the TV must name this address.
+pub fn pc_address(host: &str) -> Option<String> {
+    let target = (host, SDB_PORT).to_socket_addrs().ok()?.next()?;
+    let socket = UdpSocket::bind(if target.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
+    socket.connect(target).ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// The SDB session works.
+    Ready,
+    /// The address does not resolve.
+    BadAddress,
+    /// Nothing answers: the TV is off, or the address is not the TV.
+    NoAnswer,
+    /// The TV refuses the port: Developer Mode is off, or the TV did not restart after the change.
+    Refused,
+    /// The port accepts, but SDB refuses the PC: the Host PC IP is another address, or the TV did not restart.
+    SdbRefused,
+}
+
+pub fn probe(host: &str, sdb_ok: impl FnOnce() -> bool) -> Link {
+    let Some(address): Option<SocketAddr> = (host, SDB_PORT).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()) else {
+        return Link::BadAddress;
+    };
+    // sdbd resets an SDB connection that comes directly after a bare TCP connection, so the TCP test comes after.
+    if sdb_ok() {
+        return Link::Ready;
+    }
+    match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
+        Ok(_) => Link::SdbRefused,
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Link::Refused,
+        Err(_) => Link::NoAnswer,
+    }
+}
+
+/// One sentence with the cause of a link that does not work.
+pub fn diagnosis(link: Link, host: &str, pc: Option<&str>) -> String {
+    let pc = pc.unwrap_or("the IPv4 address of this PC");
+    match link {
+        Link::Ready => String::new(),
+        Link::BadAddress => format!("{host} is not an IP address or a host name."),
+        Link::NoAnswer => format!("Nothing answers on {host} port {SDB_PORT}."),
+        Link::Refused => {
+            format!("The TV at {host} refuses the connection. Developer Mode is off, or the TV did not restart after the change.")
+        }
+        Link::SdbRefused => {
+            format!("The TV at {host} answers, but it does not accept this PC. The Host PC IP in Developer Mode must be {pc}.")
+        }
+    }
+}
+
+/// The instructions for a link that does not work, one for each line.
+fn instructions(link: Link, host: &str, pc: Option<&str>) -> Vec<String> {
+    const FIND: &str = "On the TV, find the IP address in Settings, General, Network, Network Status, IP Settings.";
+    let mut steps = Vec::new();
+    match link {
+        Link::Ready => return steps,
+        Link::BadAddress => return vec![FIND.into()],
+        Link::NoAnswer => {
+            steps.push("Make sure that the TV is on, and that the PC and the TV are on the same network.".into());
+            steps.push(format!("Make sure that {host} is the address of the TV. {FIND}"));
+        }
+        Link::Refused | Link::SdbRefused => {}
+    }
+    steps.push("On the TV, open Apps and press 1 2 3 4 5 on the remote. On Tizen 10, open App Settings in Apps first.".into());
+    steps.push("Set Developer Mode to On.".into());
+    steps.push(match pc {
+        Some(pc) => format!("Enter {pc} as Host PC IP. This is the address of this PC."),
+        None => "Enter the IPv4 address of this PC as Host PC IP.".into(),
+    });
+    steps.push(
+        "Read the saved address. If its numbers are in reverse order, set the menu language of the TV to English and enter it again."
+            .into(),
+    );
+    steps.push(
+        "Restart the TV: hold the power button of the remote until the logo shows, or unplug the TV for 30 seconds. Standby is not a restart."
+            .into(),
+    );
+    steps
+}
+
+/// The cause and the numbered instructions for a link that does not work.
+pub fn advice(link: Link, host: &str, pc: Option<&str>) -> String {
+    let mut text = diagnosis(link, host, pc);
+    for (index, step) in instructions(link, host, pc).iter().enumerate() {
+        text.push_str(&format!("\n  {}. {step}", index + 1));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_info_comes_from_the_product_and_release_files() {
+        let text = "[Version]\nModel=T-PTMCDEUC;\nVersion=T-PTMCDEUC-2000.2;\nBuild=x;\n\nNAME=Tizen\nVERSION_ID=7.0.0\nBUILD_ID=T-PTMCDEUC-REL\nBoard=Samsung DTV based on PontusM SoC \n";
+        assert_eq!(
+            parse_info(text),
+            TvInfo {
+                model: "T-PTMCDEUC".into(),
+                tizen: "7.0.0".into(),
+                firmware: "T-PTMCDEUC-2000.2".into(),
+                board: "Samsung DTV based on PontusM SoC".into()
+            }
+        );
+        assert_eq!(parse_info(""), TvInfo::default());
+    }
+
+    #[test]
+    fn the_duid_hash_is_short_and_stable() {
+        assert_eq!(duid_hash("ABC").len(), 16);
+        assert_eq!(duid_hash("ABC"), duid_hash("ABC"));
+        assert_ne!(duid_hash("ABC"), duid_hash("ABD"));
+    }
+
+    #[test]
+    fn a_closed_port_is_a_refusal() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
+        assert_eq!(probe("not a host name", || true), Link::BadAddress);
+        assert!(advice(Link::SdbRefused, "192.0.2.50", Some("192.0.2.10")).contains("must be 192.0.2.10"));
+        assert!(advice(Link::NoAnswer, "192.0.2.50", None).contains("\n  1. Make sure"));
+    }
+}
