@@ -309,7 +309,9 @@ fn choose_autostart(package: &str, services: &[ManifestApp], state: &BootState, 
             format!("{package} has a service that can start with the TV ({names}). Only root can turn this on.")
         };
         return Err(Error::AutostartNeedsRoot {
-            question: format!("{first}\nThe root access is temporary, and a restart of the TV ends it. Use root and turn on autostart?"),
+            question: format!(
+                "{first}\nA restart ends the root session. Autostart stays on. Answer no to cancel the install.\nUse root and turn on autostart?"
+            ),
             text: format!(
                 "{first}\nTo use root:\n  {}\nTo install without autostart:\n  {}",
                 again(&["--root"]),

@@ -2,7 +2,7 @@
 
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
-- `tizenforge run <target>` builds, installs and starts an app, and prints its log, its exit code and its screenshots.
+- `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
 - `tizenforge uninstall <pkg>` uninstalls a package without a backup. Apps that TizenForge System installed on the TV and Firewall need `--root`.
 
 These commands use only SDB. They need root only for the parts that [Root](#root-and-autostart) describes.
@@ -37,11 +37,12 @@ A build of the runtime that is equal to the build on the TV gives no install, so
 
 ## Root and autostart
 
-tizenforge uses root only with `--root`. Without this flag, it does not start a root session. Only `install` can ask for root in a terminal, as the next part describes. A command that needs root stops and prints the full command with `--root`.
+A normal Android install uses the developer connection. A new service that starts with the TV needs a separate decision. This applies to named packages such as SSH and Firewall and to your own `.tpk` and `.wgt` files with a startup service.
 
-Some packages have a service that can start with the TV, for example SSH and Firewall. The TV installer turns this autostart off at each install, and only root can turn it on. So the user chooses:
+The TV installer turns off autostart at each install. Only root can turn it back on.
 
-- Without `--root`, tizenforge asks one question in a terminal before the install: use root and turn on autostart? It starts the root session only after a yes. After a no, it installs nothing. In a script, it stops and prints two commands: one with `--root`, and one with `--no-autostart`.
+- Without `--root`, a new install asks once before using root. Answer **y** to install with autostart or **n** to cancel. A refusal installs nothing.
+- Without a terminal, the same request stops and prints two alternatives. Use `--root` to allow root or `--no-autostart` to install without enabling the service. SSH and Firewall need root to work.
 - With `--root`, tizenforge asks in a terminal. In a script, `--autostart` or `--no-autostart` gives the answer.
 - An update keeps the present state. When autostart is off, an update needs no flag.
 
@@ -62,7 +63,7 @@ tizenforge installs a signed package as it is. It signs an unsigned package with
 ```sh
 tizenforge run .                                        # the default package of this flake
 tizenforge run . --dev                                  # a fast build with cargo, for a change of the code
-tizenforge run ../platform/templates/slint --keys down,screenshot,back   # with remote keys
+tizenforge run --root ../platform/templates/slint --keys down,screenshot,back   # with remote keys
 tizenforge run app.tpk --seconds 10                     # a built package
 tizenforge run app.apk                                           # an Android app
 tizenforge run app.apk --build --atl path:../android-translation-layer   # an Android app built with Nix
@@ -99,6 +100,6 @@ For a native app, the screenshot needs the crate `tizenforge-window`, because th
 
 For a web app, tizenforge captures the screen with `enlightenment_info -dump_screen`. If the compositor writes no file in 10 s, the list `screenshots` is empty.
 
-`tizenforge screenshot` takes a screenshot outside a run and changes no app. Without `--app`, it captures the screen with the compositor, so a GLES window can be black in the picture. With `--app <package>`, the running native app writes its own frame, as above. The default file is `~/.cache/tizenforge/screenshots/<time>.png`.
+`tizenforge screenshot --root` takes a screenshot outside a run and changes no app. Without `--app`, it captures the screen with the compositor, so a GLES window can be black in the picture. With `--app <package>`, the running native app writes its own frame, as above. The default file is `~/.cache/tizenforge/screenshots/<time>.png`.
 
 `tizenforge key <keys>` sends the keys of `--keys` outside a run, to the app that has the focus. It accepts the same keys, pauses and `screenshot`, and writes its screenshots to `~/.cache/tizenforge/key`.

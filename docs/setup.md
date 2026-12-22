@@ -1,6 +1,6 @@
 # Set up a TV
 
-`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` restores Samsung Home and removes what setup installed. `tizenforge reset` removes every TizenForge change, also without a setup record.
+`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` restores the previous Home app and removes what setup installed. `tizenforge reset` removes every TizenForge change, also without a setup record.
 
 The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2`. Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
 
@@ -11,6 +11,10 @@ The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmwar
 3. Set Developer Mode to On. Enter the IP address of the PC as Host PC IP. Select OK.
 4. Restart the TV. Standby is not a restart: hold the power button of the remote until the logo shows, or disconnect the power for 30 seconds.
 5. Find the IP address of the TV in Settings, General, Network, Network Status, IP Settings.
+
+## Check the connection
+
+Try `tizenforge check` first. It uses SDB without installing an app. If you want full setup, `tizenforge check --root` also tests root access. [Read the result](compatibility.md#read-the-result) before you continue. Neither check tests the certificate.
 
 ## Run setup
 
@@ -77,7 +81,7 @@ tizenforge setup --remove
 tizenforge setup --remove --all
 ```
 
-`--remove` reverts the changes of setup, the newest first, and makes Samsung Home the Home app:
+`--remove` reverts the changes of setup, the newest first, and restores the previous Home app when available.
 
 - It uninstalls each package that setup installed. A package that was installed before setup stays installed.
 - It sets the Home app back to the app before setup, or to Samsung Home when that app is gone.

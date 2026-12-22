@@ -28,6 +28,12 @@ The workflows pull from and push to the public Cachix cache `tizenforge`. Loader
 - The free plan of Cachix has 5 GB. When the cache is full, Cachix removes the paths that were not used for the longest time.
 - Without the organization secret `CACHIX_AUTH_TOKEN`, the workflows only pull. If the cache does not exist, they build everything.
 
+## Check the upgrade path
+
+Setup compares package versions. A new binary with the same version can leave the old package on the TV. Check the version inside each changed package against the previous release and the setup manifest. A new CLI build alone does not update the packages it downloads.
+
+Record clean installation and upgrade results separately. An upgrade that skips existing packages cannot establish that a clean installation works. Verify both the version on the TV and the behavior that changed.
+
 ## Release a version
 
 1. Set the version `X.Y.Z` in each package and in `manifest.json` of tizenforge, and lock the final heads in each `Cargo.lock` and `flake.lock`.

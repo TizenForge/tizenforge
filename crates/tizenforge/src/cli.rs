@@ -21,7 +21,7 @@ use std::io::Write;
 use std::path::Path;
 
 #[derive(Parser, Debug)]
-#[command(name = "tizenforge", version, about = "Develop apps on a Samsung Tizen TV")]
+#[command(name = "tizenforge", version, about = "Check a Samsung TV, install Android apps and develop apps for Tizen")]
 pub struct Args {
     #[command(subcommand)]
     pub command: Commands,
@@ -86,7 +86,7 @@ pub enum Commands {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// [SDB] Check if the TV can run TizenForge. --root also tests the root session. This installs nothing
+    /// [SDB] Check the TV without installing an app. Add --root to test root access
     Check {
         #[command(flatten)]
         root: Root,
@@ -101,13 +101,14 @@ pub enum Commands {
         #[arg(long)]
         out: Option<String>,
     },
-    /// [SDB] Install a .wgt, .tpk or .apk file. The PC makes the Tizen package of an .apk and signs packages if needed
+    /// [SDB] Install an Android APK, a TV package or a named tool such as ssh or firewall
     Install {
         #[command(flatten)]
         root: Root,
-        /// A .wgt, .tpk or .apk file, or the name of a TizenForge package, for example ssh, firewall, or atl@0.1.0 for one release
+        /// A .wgt, .tpk or .apk file, or a package name such as ssh, firewall or atl@0.1.0
+        #[arg(value_name = "PACKAGE")]
         wgt: String,
-        /// Turn on the start of the services of the package with the TV, without a question
+        /// Start the services with the TV without asking. Requires --root
         #[arg(long, requires = "root", conflicts_with = "no_autostart")]
         autostart: bool,
         /// Install the package, but do not start its services with the TV
