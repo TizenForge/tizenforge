@@ -5,7 +5,7 @@ pub mod record;
 mod reset;
 pub mod source;
 pub mod tv;
-mod ui;
+pub mod ui;
 
 pub use reset::reset;
 

@@ -565,7 +565,8 @@ pub fn run_sdk(host: &str, command: &str, timeout: u64) -> Result<()> {
 pub fn run_sdk_output(host: &str, command: &str, timeout: u64) -> Result<SdkOutput> {
     let _guard = lock::exclusive()?;
     let sdb = sdb::connect(host, Duration::from_secs(timeout))?;
-    let result = capture::run(&sdb, command, Duration::from_secs(timeout))
+    // A newline at the end hides the exit code from the capture.
+    let result = capture::run(&sdb, command.trim_end(), Duration::from_secs(timeout))
         .map(|capture| SdkOutput { output: String::from_utf8_lossy(&capture.output).into_owned(), code: capture.code })
         .map_err(|error| Error::link(host, error));
     sdb::close(sdb);

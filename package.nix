@@ -2,11 +2,11 @@
   lib,
   rustPlatform,
   makeWrapper,
-  sign,
   util-linux,
   payload,
   platformSetup,
   bootSetup,
+  cargoLock,
   gnutar,
   coreutils,
   iproute2,
@@ -23,7 +23,7 @@ rustPlatform.buildRustPackage {
       ./crates
     ];
   };
-  cargoLock.lockFile = ./Cargo.lock;
+  inherit cargoLock;
   cargoBuildFlags = [
     "--package"
     "tizenforge"
@@ -38,14 +38,11 @@ rustPlatform.buildRustPackage {
   ];
   postPatch = platformSetup + bootSetup;
   doCheck = true;
+  # The signing test needs the development certificates of the payload.
+  preCheck = "export TIZENFORGE_PAYLOAD_DIR=${payload}";
   postInstall = ''
     wrapProgram $out/bin/tizenforge \
       --set TIZENFORGE_PAYLOAD_DIR ${payload} \
-      --prefix PATH : ${
-        lib.makeBinPath [
-          sign
-        ]
-      } \
       --suffix PATH : ${
         lib.makeBinPath [
           util-linux

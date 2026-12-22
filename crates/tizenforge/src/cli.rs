@@ -80,7 +80,7 @@ pub enum Commands {
         #[arg(long)]
         out: Option<String>,
     },
-    /// Sign a .wgt or .tpk if needed, and install it. TizenForge System on the TV installs an .apk
+    /// Install a .wgt, .tpk or .apk file. The PC makes the Tizen package of an .apk and signs packages if needed
     Install {
         /// A .wgt, .tpk or .apk file
         wgt: String,
@@ -249,6 +249,11 @@ pub fn dispatch(args: Args) -> Result<i32> {
     dispatch_unlocked(args)
 }
 
+/// The question of a command, or `None` without a terminal.
+fn confirm() -> Option<crate::install::Confirm> {
+    crate::setup::ui::interactive().then_some(|question| crate::setup::ui::yes_no(question, false))
+}
+
 fn dispatch_unlocked(args: Args) -> Result<i32> {
     let session = || -> Result<Session> { Ok(Session::new(require_host()?)) };
     match args.command {
@@ -379,11 +384,11 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let session = session()?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
-                return Err(Error::message("only TizenForge System installs split APKs, so give an .apk without --build"));
+                return Err(Error::message("split APKs need an .apk without --build"));
             }
             if apk::is_apk(path)? && !build {
-                let splits: Vec<&Path> = splits.iter().map(Path::new).collect();
-                print_json(&crate::system_install::install_apk(&session, path, &splits)?)?;
+                let apks: Vec<_> = std::iter::once(&wgt).chain(&splits).map(Into::into).collect();
+                print_json(&apk::install_apk(&session, &apks, sign_dir.as_deref(), confirm())?)?;
             } else if apk::is_apk(path)? {
                 print_json(&apk::install(&session, path, &atl, sign_dir.as_deref())?)?;
             } else {

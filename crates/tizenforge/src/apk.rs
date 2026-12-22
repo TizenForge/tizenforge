@@ -1,16 +1,20 @@
 //! Android apps through the Android Translation Layer (ATL): the wrapper TPK and the ATL runtime package.
 
 use crate::error::{Error, Result};
-use crate::install::install_package;
+use crate::install::{Confirm, install_package};
 use crate::session::{Host, quote as q};
+use crate::setup::{manifest, source::Sources};
 use serde::Serialize;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use tizenforge_apk_wrapper::{ApkInfo, Device, INSTALLED_FILE, Installed, PACKAGE_METADATA, Refusal, decide};
 
 pub const DEFAULT_ATL: &str = "github:tizenforge/android-translation-layer/tizen";
 pub const RUNTIME_PACKAGE: &str = "io.github.tizenforge.atl";
 pub const RUNTIME_ROOT: &str = "/opt/usr/apps/io.github.tizenforge.atl/shared/res";
+/// The free space that stays after an install, as in TizenForge System.
+const SPACE_RESERVE: u64 = 64 << 20;
 const BUILD_ID: &str = "unsigned/shared/res/build-id";
 /// The package ID of a wrapper is the Android package name. A wrapper has its APK as `shared/res/app/<package ID>.apk`.
 const WRAPPERS_SCRIPT: &str = r#"for d in /opt/usr/apps/*; do p=${d##*/}; [ -f "$d/shared/res/app/$p.apk" ] && echo "$p"; done; true"#;
@@ -148,7 +152,169 @@ pub fn build_wrapper(atl: &str, apk: &Path, extra: &[String]) -> Result<PathBuf>
     single_tpk(&paths, &format!("the wrapper of {}", apk.display()))
 }
 
-/// A missing file, an error text or another build gives a new install.
+/// What the TV has for an Android app.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TvState {
+    /// The version of the ATL runtime, or empty without a runtime.
+    pub runtime: String,
+    pub build_id: String,
+    /// The free space for apps in bytes.
+    pub free: Option<u64>,
+    /// A package with the ID of the wrapper is on the TV.
+    pub present: bool,
+    /// This package is a wrapper.
+    pub wrapper: bool,
+    /// Another package that already contains the app.
+    pub other: Option<String>,
+    /// The file `apk.json` of the installed wrapper.
+    pub installed: String,
+}
+
+fn state_script(package: &str) -> String {
+    let entry = format!("key=\"{PACKAGE_METADATA}\" value=\"{package}\"");
+    format!(
+        r#"a=/opt/usr/apps; r={RUNTIME_ROOT}; p={p}
+[ -d $r/atl ] && echo "runtime=$(sed -n '/<manifest/,/>/p' $a/{RUNTIME_PACKAGE}/tizen-manifest.xml 2>/dev/null | grep -o ' version="[^"]*"' | head -n 1 | cut -d '"' -f 2)"
+echo "build=$(cat $r/build-id 2>/dev/null)"
+echo "free=$(df -k /opt/usr 2>/dev/null | tail -n 1 | awk '{{print $4}}')"
+[ -e "$a/$p" ] && echo "present=yes"
+[ -f "$a/$p/shared/res/app/$p.apk" ] && echo "wrapper=yes"
+grep -lF {entry} $a/*/tizen-manifest.xml 2>/dev/null | while read -r f; do d=${{f%/*}}; d=${{d##*/}}; [ "$d" = "$p" ] || echo "other=$d"; done
+echo "installed=$(cat "$a/$p/{INSTALLED_FILE}" 2>/dev/null)"
+echo "end=yes"
+"#,
+        p = q(package),
+        entry = q(&entry),
+    )
+}
+
+fn parse_state(text: &str) -> Result<TvState> {
+    let mut state = TvState::default();
+    let mut complete = false;
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        let value = value.trim();
+        match key {
+            "runtime" => state.runtime = value.into(),
+            "build" => state.build_id = value.into(),
+            "free" => state.free = value.parse::<u64>().ok().map(|blocks| blocks * 1024),
+            "present" => state.present = true,
+            "wrapper" => state.wrapper = true,
+            "other" => state.other = Some(value.into()),
+            "installed" => state.installed = value.into(),
+            "end" => complete = true,
+            _ => {}
+        }
+    }
+    if complete { Ok(state) } else { Err(Error::message("tizenforge cannot read the installed apps of the TV")) }
+}
+
+/// Applies the rules of an install on the TV by TizenForge System.
+fn check_rules(info: &ApkInfo, state: &TvState, size: u64) -> Result<()> {
+    let id = &info.package;
+    if let Some(other) = &state.other {
+        return Err(Error::message(format!("{other} already contains {id}")));
+    }
+    if state.present && !state.wrapper {
+        return Err(Error::message(format!("the Tizen app {id} has the name of this Android app")));
+    }
+    let installed = if state.present {
+        let installed = Installed::from_json(&state.installed).ok_or_else(|| {
+            Error::message(format!("the signer of the installed app is not known; run `tizenforge uninstall {id}` first"))
+        })?;
+        Some(installed)
+    } else {
+        None
+    };
+    decide(info, installed.as_ref(), &Device::TV).map_err(|refusal| {
+        let hint = match refusal {
+            Refusal::OtherSigner | Refusal::Downgrade { .. } => {
+                format!("; `tizenforge uninstall {id}` removes it with its data, and then you can install this file")
+            }
+            _ => String::new(),
+        };
+        Error::message(format!("{id} cannot be installed: {refusal}{hint}"))
+    })?;
+    // The upload, the unpacked package and the compiled code are on the same file system.
+    if state.free.is_some_and(|free| free < 3 * size + SPACE_RESERVE) {
+        return Err(Error::message("the TV has too little free space"));
+    }
+    Ok(())
+}
+
+fn version_numbers(version: &str) -> Vec<u64> {
+    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RuntimeStep {
+    Install,
+    Offer,
+    Keep,
+}
+
+/// A developer build has the version of a release, so an equal version stays.
+fn runtime_step(tv: &str, pinned: &str) -> RuntimeStep {
+    if tv.is_empty() {
+        return RuntimeStep::Install;
+    }
+    if version_numbers(tv) < version_numbers(pinned) { RuntimeStep::Offer } else { RuntimeStep::Keep }
+}
+
+/// Installs the pinned ATL runtime when the TV has none, and offers it when the TV has an older one.
+fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -> Result<bool> {
+    let package = manifest::find("atl")?;
+    let install = match runtime_step(tv, &package.version) {
+        RuntimeStep::Install => {
+            eprintln!("tizenforge: the TV has no Android runtime, so tizenforge installs {} {}", package.title, package.version);
+            true
+        }
+        RuntimeStep::Offer => match confirm {
+            Some(ask) => ask(&format!("The TV has the Android runtime {tv}. Install the version {}?", package.version))?,
+            None => {
+                eprintln!("tizenforge: the TV keeps the Android runtime {tv}. The version {} is available", package.version);
+                false
+            }
+        },
+        RuntimeStep::Keep => false,
+    };
+    if install {
+        let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
+        install_package(host, &path, None, false)?;
+    }
+    Ok(install)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApkResult {
+    pub package: String,
+    pub label: String,
+    pub version: String,
+    /// The command also installed the ATL runtime.
+    pub runtime_installed: bool,
+}
+
+/// Makes the wrapper of an APK and its split APKs on this PC, and installs it. This needs no root and no Nix.
+pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, confirm: Option<Confirm>) -> Result<ApkResult> {
+    let app = crate::apk_build::open(apks)?;
+    let info = app.info();
+    crate::install::validate_package_id(&info.package)?;
+    tizenforge_apk_wrapper::package_id(&info.package)?;
+    let mut size = 0;
+    for apk in apks {
+        size += fs::metadata(apk)?.len();
+    }
+    let state = parse_state(&host.read(&state_script(&info.package))?)?;
+    check_rules(info, &state, size)?;
+    let runtime_installed = ensure_release_runtime(host, &state.runtime, confirm)?;
+    let folder = tempfile::tempdir()?;
+    let wrapper = folder.path().join(format!("{}.tpk", info.package));
+    let built = crate::apk_build::build_wrapper(&app, RUNTIME_ROOT, &wrapper, sign_dir)?;
+    eprintln!("tizenforge: installing {} {}", info.label, info.version_name);
+    install_package(host, &wrapper, None, false)?;
+    Ok(ApkResult { package: built.package_id, label: built.label, version: info.version_name.clone(), runtime_installed })
+}
+
+/// Returns true when the build ID on the TV is not the local one, also for text that is no build ID.
 pub fn runtime_needs_install(tv: &str, local: &str) -> bool {
     let tv = tv.trim();
     tv.is_empty() || !tv.chars().all(|ch| ch.is_ascii_alphanumeric()) || tv != local.trim()
@@ -156,10 +322,6 @@ pub fn runtime_needs_install(tv: &str, local: &str) -> bool {
 
 pub fn build_id_script() -> String {
     format!("cat {} 2>/dev/null; true", q(&format!("{RUNTIME_ROOT}/build-id")))
-}
-
-fn tv_build_id(host: &dyn Host, root: bool) -> Result<String> {
-    if root { host.run(&build_id_script(), 30, false) } else { host.sdb_service(&format!("shell:0 {}", build_id_script()), 30) }
 }
 
 #[derive(Debug, Serialize)]
@@ -170,7 +332,7 @@ pub struct RuntimeState {
 
 /// Installs the ATL runtime package when the TV has no runtime or another build.
 pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>, root: bool) -> Result<RuntimeState> {
-    let tv = tv_build_id(host, root)?;
+    let tv = host.read(&build_id_script())?;
     let installed = runtime_needs_install(&tv, &runtime.build_id);
     if installed {
         eprintln!("tizenforge: installing the ATL runtime {}", runtime.build_id);
@@ -215,6 +377,7 @@ pub fn install(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>) -
 mod tests {
     use super::*;
     use std::io::Write;
+    use tizenforge_apk_wrapper::{Requests, Scheme, Signers};
     use zip::write::SimpleFileOptions;
 
     fn archive(folder: &Path, name: &str, entries: &[&str]) -> PathBuf {
@@ -286,6 +449,72 @@ mod tests {
         assert!(runtime_needs_install("0123abce", "0123abcd"));
         assert!(runtime_needs_install("cat: no such file", "cat"));
         assert!(build_id_script().contains("/opt/usr/apps/io.github.tizenforge.atl/shared/res/build-id"));
+    }
+
+    fn info(version_code: u64) -> ApkInfo {
+        ApkInfo {
+            package: "org.example.app".into(),
+            version_code,
+            version_name: "1".into(),
+            label: "App".into(),
+            min_sdk: 21,
+            target_sdk: 30,
+            abis: vec!["armeabi-v7a".into()],
+            watch: false,
+            requests: Requests { install: false, remove: false },
+            signers: Signers { scheme: Scheme::V2, certificates: vec![vec![1]], lineage: Vec::new() },
+        }
+    }
+
+    fn with_app(info: &ApkInfo) -> TvState {
+        let installed = Installed { package: info.package.clone(), version_code: info.version_code, signers: info.signers.clone() };
+        TvState { present: true, wrapper: true, installed: installed.to_json(), free: Some(1 << 40), ..TvState::default() }
+    }
+
+    #[test]
+    fn the_state_of_the_tv_must_be_complete() {
+        let text =
+            "runtime=0.1.0\nbuild=0123abcd\nfree=2048\npresent=yes\nwrapper=yes\nother=org.other\ninstalled={\"a\":\"b=c\"}\nend=yes\n";
+        let state = parse_state(text).unwrap();
+        assert_eq!((state.runtime.as_str(), state.build_id.as_str(), state.free), ("0.1.0", "0123abcd", Some(2 << 20)));
+        assert_eq!((state.present, state.wrapper, state.other.as_deref()), (true, true, Some("org.other")));
+        assert_eq!(state.installed, r#"{"a":"b=c"}"#);
+        assert!(parse_state("runtime=0.1.0\n").is_err());
+        assert!(parse_state("").is_err());
+    }
+
+    #[test]
+    fn the_state_script_is_valid_shell() {
+        let status = Command::new("sh").args(["-n", "-c", &state_script("org.example.app")]).status().unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn an_install_on_the_pc_has_the_rules_of_system() {
+        let refused = |info: &ApkInfo, state: &TvState| check_rules(info, state, 1).unwrap_err().to_string();
+        assert!(check_rules(&info(2), &TvState::default(), 1).is_ok());
+        assert!(check_rules(&info(2), &with_app(&info(1)), 1).is_ok());
+        assert!(check_rules(&info(2), &with_app(&info(2)), 1).is_ok());
+        assert!(refused(&info(1), &with_app(&info(2))).contains("newer version code 2"));
+        let mut other = info(1);
+        other.signers.certificates = vec![vec![2]];
+        assert!(refused(&info(2), &with_app(&other)).contains("another signer"));
+        let mut arm64 = info(1);
+        arm64.abis = vec!["arm64-v8a".into()];
+        assert!(refused(&arm64, &TvState::default()).contains("no native code"));
+        let state = TvState { installed: String::new(), ..with_app(&info(1)) };
+        assert!(refused(&info(2), &state).contains("not known"));
+        assert!(refused(&info(2), &TvState { wrapper: false, ..with_app(&info(1)) }).contains("Tizen app"));
+        assert!(refused(&info(2), &TvState { other: Some("org.other".into()), ..TvState::default() }).contains("org.other already"));
+        assert!(refused(&info(2), &TvState { free: Some(1024), ..TvState::default() }).contains("free space"));
+    }
+
+    #[test]
+    fn only_a_missing_runtime_installs_without_a_question() {
+        assert_eq!(runtime_step("", "0.2.0"), RuntimeStep::Install);
+        assert_eq!(runtime_step("0.1.9", "0.2.0"), RuntimeStep::Offer);
+        assert_eq!(runtime_step("0.2.0", "0.2.0"), RuntimeStep::Keep);
+        assert_eq!(runtime_step("0.10.0", "0.2.0"), RuntimeStep::Keep);
     }
 
     #[test]

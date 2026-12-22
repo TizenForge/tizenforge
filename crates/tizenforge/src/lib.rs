@@ -1,4 +1,5 @@
 pub mod apk;
+pub mod apk_build;
 pub mod app;
 pub mod cli;
 pub mod config;
@@ -12,6 +13,6 @@ pub mod report;
 pub mod runtime;
 pub mod session;
 pub mod setup;
-pub mod system_install;
+pub mod signing;
 pub mod validate;
 pub mod vconf;

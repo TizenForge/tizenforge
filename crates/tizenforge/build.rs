@@ -9,6 +9,8 @@ const FILES: &[&str] = &[
     "res/app/libtizenforge_home_control.so",
     "res/app/libtizenforge_root_archive.so",
     "res/app/libtizenforge_root_session.so",
+    "sign/author.p12",
+    "sign/distributor.p12",
 ];
 
 fn main() {

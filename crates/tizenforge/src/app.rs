@@ -639,8 +639,8 @@ pub fn run_app(
             App { package: target.to_string(), app_id: target.to_string(), service: false, web: false }
         }
     } else if crate::apk::is_apk(Path::new(target))? && !nix_build {
-        let package = crate::system_install::install_apk(host, Path::new(target), &[])?.package;
-        installed_app(host, &package)?
+        let package = crate::apk::install_apk(host, &[target.into()], sign_dir, None)?.package;
+        App { app_id: package.clone(), package, service: false, web: false }
     } else {
         let package = if crate::apk::is_apk(Path::new(target))? {
             let (wrapper, _) = crate::apk::prepare(host, Path::new(target), atl, sign_dir, root, &shell_split(nix_args)?)?;

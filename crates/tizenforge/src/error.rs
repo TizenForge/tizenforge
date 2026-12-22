@@ -42,6 +42,12 @@ impl std::error::Error for Error {
     }
 }
 
+impl From<tizenforge_apk_wrapper::Error> for Error {
+    fn from(error: tizenforge_apk_wrapper::Error) -> Error {
+        Error::message(error.to_string())
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Error {
         Error::Io(error)

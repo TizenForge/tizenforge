@@ -7,6 +7,7 @@
   tv,
   platformSetup,
   bootSetup,
+  cargoLock,
   python3,
 }:
 stdenvNoCC.mkDerivation {
@@ -20,9 +21,7 @@ stdenvNoCC.mkDerivation {
       ../../crates
     ];
   };
-  cargoDeps = rustc-cross.rustPlatform.importCargoLock {
-    lockFile = ../../Cargo.lock;
-  };
+  cargoDeps = rustc-cross.rustPlatform.importCargoLock cargoLock;
   nativeBuildInputs = [
     rustc-cross
     rustc-cross.rustPlatform.cargoSetupHook

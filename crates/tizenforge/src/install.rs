@@ -6,7 +6,11 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+#[cfg(test)]
+use std::process::Command;
+
+/// Asks the user a question.
+pub type Confirm = fn(&str) -> Result<bool>;
 
 pub const INSTALL_DIR: &str = "/home/owner/share/tmp/sdk_tools/tmp";
 
@@ -152,25 +156,7 @@ pub fn signed_bytes(package: &Path, sign_dir: Option<&str>) -> Result<Vec<u8>> {
     if sign_dir.is_none() && is_signed(package)? {
         return Ok(fs::read(package)?);
     }
-    let temporary = tempfile::tempdir()?;
-    let extension = package.extension().and_then(|value| value.to_str()).unwrap_or("");
-    let signed = temporary.path().join(if extension.is_empty() { "signed".to_string() } else { format!("signed.{extension}") });
-    let mut command = Command::new("tizenforge-sign");
-    command.arg(package).arg(&signed).stdout(Stdio::null());
-    match sign_dir {
-        Some(directory) => {
-            command.env("TV_SIGN_DIR", directory);
-        }
-        None => {
-            command.env_remove("TV_SIGN_DIR");
-        }
-    }
-    let status = command.status().map_err(|error| Error::message(format!("tizenforge-sign failed: {error}")))?;
-    if !status.success() {
-        let code = status.code().map(|code| code.to_string()).unwrap_or_else(|| "signal".to_string());
-        return Err(Error::message(format!("tizenforge-sign failed with exit code {code}")));
-    }
-    Ok(fs::read(&signed)?)
+    crate::signing::sign(package, sign_dir)
 }
 
 fn set_service_flags(host: &dyn Host, apps: &[ManifestApp]) -> Result<()> {

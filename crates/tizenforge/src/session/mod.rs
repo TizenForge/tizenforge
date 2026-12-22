@@ -250,6 +250,10 @@ pub trait Host {
     fn run_sdk(&self, command: &str, timeout: u64) -> Result<()>;
     /// Runs a command as the SDK user through the appinstall path and returns its output.
     fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<SdkOutput>;
+    /// Reads from the TV as the SDK user. This needs no root, and the SDB shell `shell:0` gives no output for such commands.
+    fn read(&self, script: &str) -> Result<String> {
+        Ok(self.run_sdk_output(script, 30)?.output)
+    }
     /// Returns whether the TV accepts a TV session connection.
     fn reachable(&self, timeout: u64) -> bool;
 }

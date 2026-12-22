@@ -8,6 +8,7 @@
   payload,
   platformSetup,
   bootSetup,
+  cargoLock,
   python3,
   spdx-license-list-data,
   licenseScript,
@@ -48,7 +49,7 @@ stdenv.mkDerivation {
       ./crates
     ];
   };
-  cargoDeps = rust.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+  cargoDeps = rust.rustPlatform.importCargoLock cargoLock;
   nativeBuildInputs = [
     rust
     python3

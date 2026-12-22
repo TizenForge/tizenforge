@@ -23,6 +23,10 @@
         "aarch64-linux"
       ];
       platformSource = platform.outPath;
+      cargoLock = {
+        lockFile = ./Cargo.lock;
+        outputHashes."tizenforge-apk-wrapper-0.1.0" = "sha256-78EauCz12zhSE+pBTq7UfzKCOurLHB5wm+68zns9O2M=";
+      };
       loaderSource = loader.outPath;
       # Copy the platform crates that the lock file uses into a platform workspace of their own.
       platformSetupFor = pkgs: ''
@@ -103,7 +107,7 @@
           tizenforge-home-control = pkgs.callPackage ./crates/tizenforge-home-control/package.nix {
             inherit (loaderPackages) rustc-cross;
             inherit (loaderLib) tv toolchain;
-            inherit platformSetup bootSetup;
+            inherit platformSetup bootSetup cargoLock;
           };
           payload = pkgs.runCommand "tizenforge-payload" { } ''
             mkdir -p $out/res/app
@@ -112,6 +116,9 @@
             cp ${loaderPackages.root-payload}/libtizenforge_root_archive.so $out/res/app/
             cp ${loaderPackages.root-payload}/libtizenforge_root_session.so $out/res/app/
             cp ${tizenforge-home-control}/libtizenforge_home_control.so $out/res/app/
+            mkdir -p $out/sign
+            cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/author.p12 $out/sign/
+            cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/distributor.p12 $out/sign/
           '';
           packageWith =
             arguments:
@@ -121,8 +128,8 @@
                   payload
                   platformSetup
                   bootSetup
+                  cargoLock
                   ;
-                inherit (loaderPackages) sign;
                 inherit (loaderPackages.rustc-cross) rustPlatform;
               }
               // arguments
@@ -137,7 +144,12 @@
           tizenforge = packageWith { };
           tizenforge-static = pkgs.callPackage ./static.nix {
             inherit (loaderPackages) rustc-cross;
-            inherit payload platformSetup bootSetup;
+            inherit
+              payload
+              platformSetup
+              bootSetup
+              cargoLock
+              ;
             licenseScript = "${loader}/nix/licenses/third-party.py";
             rootMetadata = loaderPackages.root-payload.metadata;
           };
@@ -175,7 +187,7 @@
                 ./crates
               ];
             };
-            cargoLock.lockFile = ./Cargo.lock;
+            inherit cargoLock;
             cargoBuildFlags = [
               "--package"
               "tizenforge-home-control"
