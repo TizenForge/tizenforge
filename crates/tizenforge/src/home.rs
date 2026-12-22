@@ -28,6 +28,9 @@ pub(crate) fn detect_runtime(host: &dyn Host) -> Result<Runtime> {
         return crate::runtime::parse_listing(&body)
             .ok_or_else(|| Error::message("the TV has no supported .NET runtime for the Home helper"));
     }
+    if code == Some(127) || body.contains("not found") {
+        return Err(Error::message("the TV has no /usr/bin/dotnet"));
+    }
     if code != Some(255) || !body.contains(crate::runtime::LIST_FAILURE) {
         return Err(Error::message("cannot determine the .NET runtime on the TV: dotnet --list-runtimes failed"));
     }
@@ -187,6 +190,7 @@ mod tests {
         pushes: std::cell::RefCell<Vec<(Vec<u8>, String, u32)>>,
         commands: std::cell::RefCell<Vec<String>>,
         output: String,
+        runtime: String,
     }
 
     impl Host for MockHost {
@@ -223,7 +227,7 @@ mod tests {
         fn run_sdk_output(&self, command: &str, _timeout: u64) -> Result<SdkOutput> {
             self.commands.borrow_mut().push(command.to_string());
             if command.contains("--list-runtimes") {
-                Ok(SdkOutput { output: RUNTIME_PROBE.to_string(), code: 0 })
+                Ok(SdkOutput { output: self.runtime.clone(), code: 0 })
             } else {
                 Ok(SdkOutput { output: self.output.clone(), code: 0 })
             }
@@ -240,6 +244,7 @@ mod tests {
             pushes: Default::default(),
             commands: Default::default(),
             output: r#"{"ok":true,"state":{"app":"P","home":true}}"#.to_string(),
+            runtime: RUNTIME_PROBE.to_string(),
         };
         let state = home_control(&host, &["set", "P"]).unwrap();
         assert_eq!(state["app"], "P");
@@ -265,7 +270,12 @@ mod tests {
 
     #[test]
     fn only_startup_has_a_choice() {
-        let host = MockHost { pushes: Default::default(), commands: Default::default(), output: String::new() };
+        let host = MockHost {
+            pushes: Default::default(),
+            commands: Default::default(),
+            output: String::new(),
+            runtime: RUNTIME_PROBE.to_string(),
+        };
         let state = serde_json::json!({"home": "org.example.home"});
         assert_eq!(add_choice(&host, state.clone()).unwrap(), state);
         assert!(choose(&host, &state, "org.example.other").unwrap().is_none());
@@ -278,7 +288,7 @@ mod tests {
     fn an_install_offers_the_home_screen_and_changes_it_only_after_a_yes() {
         let offered = |home: &str, ask: Option<Confirm>| {
             let output = format!(r#"{{"ok":true,"state":{{"home":"{home}"}}}}"#);
-            let host = MockHost { pushes: Default::default(), commands: Default::default(), output };
+            let host = MockHost { pushes: Default::default(), commands: Default::default(), output, runtime: RUNTIME_PROBE.to_string() };
             offer(&host, "org.example.new", "New", ask).unwrap();
             let commands = host.commands.borrow();
             commands.iter().any(|command| command.ends_with(" set org.example.new"))
@@ -295,7 +305,7 @@ mod tests {
     fn an_uninstall_of_the_home_app_restores_samsung_home_first() {
         let restores = |home: &str, package: &str| {
             let output = format!(r#"{{"ok":true,"state":{{"home":"{home}"}}}}"#);
-            let host = MockHost { pushes: Default::default(), commands: Default::default(), output };
+            let host = MockHost { pushes: Default::default(), commands: Default::default(), output, runtime: RUNTIME_PROBE.to_string() };
             leave(&host, package).map(|()| host.commands.borrow().iter().any(|command| command.ends_with(" set com.samsung.tv.csfs")))
         };
         assert!(restores("org.example.launcher", "org.example.launcher").unwrap());
@@ -310,8 +320,21 @@ mod tests {
             pushes: Default::default(),
             commands: Default::default(),
             output: r#"{"ok":false,"error":"no such app\nmore"}"#.to_string(),
+            runtime: RUNTIME_PROBE.to_string(),
         };
         let error = home_control(&host, &["get"]).unwrap_err().to_string();
         assert_eq!(error, "no such app");
+    }
+
+    #[test]
+    fn a_missing_dotnet_is_named() {
+        let host = MockHost {
+            pushes: Default::default(),
+            commands: Default::default(),
+            output: String::new(),
+            runtime: "sh: /usr/bin/dotnet: not found\n__tizenforge_exit:127\n".to_string(),
+        };
+        let error = detect_runtime(&host).unwrap_err().to_string();
+        assert_eq!(error, "the TV has no /usr/bin/dotnet");
     }
 }

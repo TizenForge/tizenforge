@@ -150,11 +150,11 @@ fn script() -> String {
     format!(
         r#"for l in {}; do for d in /lib /usr/lib; do [ -e $d/$l ] && echo "lib.$l=$(od -An -tx1 -N40 $d/$l 2>/dev/null | tr -d ' \n')" && break; done; done
 echo "free=$(df -k /opt/usr 2>/dev/null | tail -n 1 | awk '{{print $4}}')"
-[ -e /usr/share/dotnet.tizen/netcoreapp/corerun ] && echo "host.corerun=yes"
-[ -e /usr/bin/dotnet-inhouse ] && echo "host.inhouse=yes"
-[ -e /usr/bin/dotnet ] && echo "host.dotnet=yes"
-[ -e /lib/ld-linux.so.3 ] && echo "host.ld=yes"
-[ -e /lib/ld-linux-armhf.so.3 ] && echo "host.ldhf=yes"
+[ -x /usr/share/dotnet.tizen/netcoreapp/corerun ] && echo "host.corerun=yes"
+[ -x /usr/bin/dotnet-inhouse ] && echo "host.inhouse=yes"
+[ -x /usr/bin/dotnet ] && echo "host.dotnet=yes"
+[ -x /lib/ld-linux.so.3 ] && echo "host.ld=yes"
+[ -x /lib/ld-linux-armhf.so.3 ] && echo "host.ldhf=yes"
 echo "host.corerun-label=$(ls -Zl /usr/share/dotnet.tizen/netcoreapp/corerun 2>/dev/null | awk '{{print $5}}')"
 echo "time=$(date +%s)"
 echo "screen=$(vconftool get memory/pm/state 2>/dev/null | sed -n 's/.*value = \([0-9]*\).*/\1/p')"
@@ -590,6 +590,10 @@ mod tests {
 
     #[test]
     fn the_script_is_valid_shell() {
-        assert!(std::process::Command::new("sh").args(["-n", "-c", &script()]).status().unwrap().success());
+        let script = script();
+        assert!(std::process::Command::new("sh").args(["-n", "-c", &script]).status().unwrap().success());
+        for host in ["/usr/share/dotnet.tizen/netcoreapp/corerun", "/usr/bin/dotnet-inhouse", "/usr/bin/dotnet", "/lib/ld-linux.so.3"] {
+            assert!(script.contains(&format!("[ -x {host} ]")), "{host}");
+        }
     }
 }
