@@ -106,23 +106,36 @@ pub fn manifest_apps(package: &Path) -> Result<Vec<ManifestApp>> {
         let text = read_entry(package, &mut archive, "config.xml")?;
         let document = roxmltree::Document::parse(&text).map_err(|error| package_error(package, error))?;
         let root = document.root_element();
-        let element = root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .find(|node| node.tag_name().name() == "application" && node.tag_name().namespace() == Some("http://tizen.org/ns/widgets"));
-        if let Some(element) = element {
+        let tizen = |name: &'static str| {
+            root.children().filter(move |node| {
+                node.is_element() && node.tag_name().name() == name && node.tag_name().namespace() == Some("http://tizen.org/ns/widgets")
+            })
+        };
+        if let Some(element) = tizen("application").next() {
             let package_id =
                 element.attribute("package").ok_or_else(|| Error::message(format!("{}: the widget has no package", package.display())))?;
             validate_package_id(package_id)?;
             let app_id = element.attribute("id").ok_or_else(|| Error::message(format!("{}: the widget has no id", package.display())))?;
             validate_app_id(app_id)?;
-            return Ok(vec![ManifestApp {
+            let mut apps = vec![ManifestApp {
                 package: package_id.to_string(),
                 app_id: app_id.to_string(),
                 service: false,
                 on_boot: false,
                 auto_restart: false,
-            }]);
+            }];
+            for node in tizen("service") {
+                let app_id = node.attribute("id").ok_or_else(|| Error::message(format!("{}: a service has no id", package.display())))?;
+                validate_app_id(app_id)?;
+                apps.push(ManifestApp {
+                    package: package_id.to_string(),
+                    app_id: app_id.to_string(),
+                    service: true,
+                    on_boot: flag(node, "on-boot"),
+                    auto_restart: flag(node, "auto-restart"),
+                });
+            }
+            return Ok(apps);
         }
     }
     Err(Error::message(format!("{} has no application", package.display())))
@@ -282,14 +295,24 @@ fn start_service(host: &dyn Host, app: &ManifestApp) -> Result<()> {
         .map_err(|error| Error::message(format!("the package is installed, but its service {app_id} did not start: {error}")))
 }
 
+/// The services that the user turned off on the Startup page. TizenForge System disables them again after an install.
+fn services_off(host: &dyn Host) -> Result<HashSet<String>> {
+    let text = host.run(&format!("cat {APPS_RW}/io.github.tizenforge.system/data/services-off 2>/dev/null; true"), 30, false)?;
+    Ok(text.lines().map(str::to_string).collect())
+}
+
 pub fn install(host: &dyn Host, path: &Path, sign_dir: Option<&str>) -> Result<String> {
     let root = host.has_root()?;
     let out = install_package(host, path, sign_dir, root)?;
     if root {
         let apps = manifest_apps(path)?;
         // A service that fails must not keep the others from their start.
-        let services = apps.iter().filter(|app| app.service && app.on_boot).map(|app| start_service(host, app));
-        let services: Vec<Result<()>> = services.collect();
+        let mut services: Vec<&ManifestApp> = apps.iter().filter(|app| app.service && app.on_boot).collect();
+        if !services.is_empty() {
+            let off = services_off(host)?;
+            services.retain(|app| !off.contains(&app.app_id));
+        }
+        let services: Vec<Result<()>> = services.into_iter().map(|app| start_service(host, app)).collect();
         host.run(&format!("{READ_HOME_APP}; app_launcher -r \"$h\" | grep -q 'result: running' || app_launcher -s \"$h\""), 60, false)?;
         services.into_iter().collect::<Result<()>>()?;
     }
@@ -383,6 +406,11 @@ mod tests {
     const WGT: &str = r#"<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets">
     <tizen:application id="AbCdE12345.One" package="AbCdE12345"/>
 </widget>"#;
+    const BOOT_WGT: &str = r#"<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets">
+    <tizen:application id="AbCdE12345.One" package="AbCdE12345"/>
+    <tizen:service id="AbCdE12345.svc" auto-restart="true" on-boot="true"><tizen:content src="service.js"/></tizen:service>
+    <tizen:service id="AbCdE12345.other"/>
+</widget>"#;
     const SIGNED: &[(&str, &str)] = &[("author-signature.xml", ""), ("signature1.xml", "")];
 
     struct MockHost {
@@ -391,6 +419,7 @@ mod tests {
         scripts: RefCell<Vec<String>>,
         pushes: RefCell<Vec<(Vec<u8>, String, u32)>>,
         readback: String,
+        off: String,
         root: bool,
         service_fails: bool,
     }
@@ -403,6 +432,7 @@ mod tests {
                 scripts: RefCell::new(Vec::new()),
                 pushes: RefCell::new(Vec::new()),
                 readback: "org.example.boot.svc|true|true\n".to_string(),
+                off: String::new(),
                 root: true,
                 service_fails: false,
             }
@@ -421,6 +451,9 @@ mod tests {
             }
             if script.contains("select app_id, app_onboot") {
                 return Ok(self.readback.clone());
+            }
+            if script.contains("services-off") {
+                return Ok(self.off.clone());
             }
             Ok(String::new())
         }
@@ -484,6 +517,55 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = package(tmp.path(), "a.wgt", &[("config.xml", WGT)]);
         assert_eq!(package_ids(&path).unwrap(), ("AbCdE12345".to_string(), "AbCdE12345.One".to_string()));
+    }
+
+    #[test]
+    fn a_wgt_gives_its_services_with_their_flags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = package(tmp.path(), "a.wgt", &[("config.xml", BOOT_WGT)]);
+        let apps = manifest_apps(&path).unwrap();
+        let apps: Vec<_> = apps.iter().map(|app| (app.app_id.as_str(), app.service, app.on_boot, app.auto_restart)).collect();
+        assert_eq!(
+            apps,
+            [("AbCdE12345.One", false, false, false), ("AbCdE12345.svc", true, true, true), ("AbCdE12345.other", true, false, false)]
+        );
+        assert_eq!(package_ids(&path).unwrap().1, "AbCdE12345.One");
+    }
+
+    fn wgt_install(root: bool, off: &str) -> (Result<String>, MockHost) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = package(tmp.path(), "a.wgt", &[("config.xml", BOOT_WGT), SIGNED[0], SIGNED[1]]);
+        let mut host = MockHost::new(&["install completed\n"]);
+        host.root = root;
+        host.readback = "AbCdE12345.svc|true|true\n".to_string();
+        host.off = off.to_string();
+        (install(&host, &path, None), host)
+    }
+
+    #[test]
+    fn a_wgt_service_gets_its_flags_and_starts() {
+        let (result, host) = wgt_install(true, "");
+        assert!(result.is_ok(), "{result:?}");
+        let scripts = host.scripts();
+        assert!(scripts.iter().any(|script| script.contains("UPDATE package_app_info")), "{scripts:?}");
+        assert!(scripts.iter().any(|script| script.contains("app_launcher -s AbCdE12345.svc")), "{scripts:?}");
+        assert!(!scripts.iter().any(|script| script.contains("AbCdE12345.other")), "{scripts:?}");
+    }
+
+    #[test]
+    fn without_root_a_wgt_with_an_on_boot_service_is_refused() {
+        let (result, host) = wgt_install(false, "");
+        assert!(result.unwrap_err().to_string().contains("needs root for its on-boot flags"));
+        assert!(host.pushes.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_install_does_not_start_a_service_that_the_user_turned_off() {
+        let (result, host) = wgt_install(true, "org.other.svc\nAbCdE12345.svc\n");
+        assert!(result.is_ok(), "{result:?}");
+        let scripts = host.scripts();
+        assert!(!scripts.iter().any(|script| script.contains("app_launcher -s AbCdE12345.svc")), "{scripts:?}");
+        assert!(scripts.last().unwrap().contains("home_appid"), "{scripts:?}");
     }
 
     #[test]
