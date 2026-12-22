@@ -6,7 +6,7 @@ use crate::home::{add_choice, choose, home_control};
 use crate::install;
 use crate::logs;
 use crate::power;
-use crate::session::{Session, lock};
+use crate::session::{Host, Session, lock};
 use crate::setup::manifest::{self, Package};
 use crate::setup::source::Sources;
 use crate::validate::validate_id;
@@ -345,7 +345,12 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
         if !keys.is_empty() {
             crate::setup::copy_keys(session, &keys)?;
         }
-        eprintln!("{}", crate::setup::PAIRING);
+        let running = session.read(&format!("app_launcher -r {} 2>/dev/null; true", package.id))?.contains("result: running");
+        if running {
+            eprintln!("{}", crate::setup::PAIRING);
+        } else {
+            eprintln!("TizenForge SSH does not run. To start it, now and with the TV:\n  tizenforge install --root ssh");
+        }
     }
     Ok(out)
 }

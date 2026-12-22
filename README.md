@@ -4,7 +4,7 @@
 
 > Most of the code and the documentation in this repository were written with AI tools.
 
-The TizenForge CLI lets you set up and manage a Samsung Tizen TV from a Linux PC. `tizenforge setup` installs TizenForge System and Launcher, and makes Startup, an app of System, the Home app. For developers, the CLI runs root commands on the TV over SDB, so you can install and test apps, read their logs and change the system. The root session runs in memory, and a restart of the TV ends it.
+The TizenForge CLI installs Android apps on a Samsung Tizen TV from a Linux PC, and it can set up all of TizenForge. `tizenforge install app.apk` needs only Developer Mode, and no root. `tizenforge setup` installs TizenForge System and Launcher, and makes Startup, an app of System, the Home app. For developers, the CLI runs root commands on the TV over SDB, so you can install and test apps, read their logs and change the system. The root session runs in memory, and a restart of the TV ends it.
 
 ## Getting started
 
@@ -19,23 +19,27 @@ chmod +x tizenforge
 
 On an ARM PC, download `tizenforge-aarch64-linux`. With Nix, you can also use `nix run github:TizenForge/tizenforge -- --help`.
 
-Turn on Developer Mode on the TV with the IP address of your PC as Host PC IP, and restart the TV. Then set up TizenForge with the address of your TV:
+Turn on Developer Mode on the TV with the IP address of your PC as Host PC IP, and restart the TV. Then choose one of these ways:
 
 ```sh
-./tizenforge setup 192.0.2.50
+./tizenforge install app.apk          # an Android app, without root
+./tizenforge install --root ssh       # only SSH; use firewall for Firewall
+./tizenforge setup                    # System, Launcher and optional packages, with root
 ```
+
+The first command asks for the IP address of your TV.
 
 [Set up your TV](https://tizenforge.github.io/setup.html) is the guide for this. The CLI saves the address, and the other commands use it. `TV_HOST` overrides it.
 
 ## Commands
 
 - `setup [<address>]` sets up the TV, checks each step and can roll back. `setup --remove` undoes it. `reset` removes every TizenForge change. `report` writes a file for a bug report. See [Set up a TV](docs/setup.md).
-- `run <target>` builds, installs and starts an app from a flake, a `.tpk` or an `.apk` file. `install <file>` installs a `.wgt`, `.tpk` or `.apk` file, and `uninstall <pkg>` removes a package. See [Run and install apps](docs/run.md).
+- `run <target>` builds, installs and starts an app from a flake, a `.tpk` or an `.apk` file. `install <file>` installs an `.apk`, `.tpk` or `.wgt` file, and `uninstall <pkg>` removes a package. See [Run and install apps](docs/run.md).
 - `log <package>` prints the logs of an app. See [Logs](docs/logs.md).
-- `screenshot [<file>]` saves the screen as a PNG file. `key <keys>` presses remote keys, for example `key down,enter,1.5,screenshot`.
+- `screenshot [<file>]` saves the screen as a PNG file. `key <keys>` presses remote keys, for example `key --root down,enter,1.5,screenshot`.
 - `exec`, `push`, `pull`, `ssh` and `lock` give root access to the TV. `home`, `vconf` and `power` set the Home app, read and write vconf keys, and turn the TV on and off. See [TV access](docs/tv-access.md).
 
-Each command has `--help`. [Environment variables](docs/environment.md) lists the settings, and [Build and test](docs/build.md) describes the flake packages and the checks.
+A command uses root only with `--root`, except `setup` and `reset`. `tizenforge --help` marks each command with `[SDB]` or `[root]`. [Environment variables](docs/environment.md) lists the settings, and [Build and test](docs/build.md) describes the flake packages and the checks.
 
 ## Related projects
 

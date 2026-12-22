@@ -23,14 +23,14 @@ Without an address, tizenforge uses `TV_HOST`, then the address that setup saved
 Setup has three parts:
 
 1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and gets root (`root`). The root session starts in memory. It installs nothing, and a restart of the TV removes it. When the connection fails, setup names the cause and the fix. Then you can try again or type another address. See [Connection problems](#connection-problems).
-2. It asks for the optional packages and the SSH keys. Then it shows all steps and asks before it starts.
+2. It asks for the optional packages. Then it shows all steps and asks before it starts.
 3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
 
 The third part has these steps, in this order:
 
 1. `system`, `launcher`: install TizenForge System and Launcher.
 2. `home`: make Startup the Home app. Startup opens the Launcher.
-3. The optional packages that you select: `firewall`, `sshd` with `ssh-keys`, `python3`, `strace` and `atl`.
+3. The optional packages that you select: `firewall`, `sshd`, `python3`, `strace` and `atl`.
 
 For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup adds it. `--with firewall,sshd` selects packages without a question, and `--with none` selects no more packages.
 
@@ -39,14 +39,14 @@ To add packages later, run `tizenforge setup` again, or for example `tizenforge 
 These are the optional packages:
 
 - `firewall` is TizenForge Firewall. Only the apps that you allow get network access.
-- `sshd` is TizenForge SSH, an SSH server with SFTP on port 22. Setup offers to copy the public keys of `~/.ssh` to the TV: `id_ed25519.pub`, `id_ecdsa.pub` and `id_rsa.pub`, or else the first `*.pub` file. `--ssh-key FILE` gives other key files, also in a later run. Then `tizenforge ssh` logs in at once, and `tizenforge ssh <command>` runs a command.
+- `sshd` is TizenForge SSH, an SSH server with SFTP on port 22. Setup copies no key. Open the app SSH on the TV, select `Add a computer`, run `tizenforge ssh` and type the code from the TV. `tizenforge ssh <command>` runs a command. For a script, `--ssh-key FILE` copies a public key file and adds the step `ssh-keys`.
 - `python3` adds Python 3 with pip to TizenForge SSH. It needs `sshd`.
 - `strace` adds strace to TizenForge SSH. It needs `sshd`.
-- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk --build` also installs it when necessary.
+- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` also installs it when necessary.
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
-`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation, it installs no optional package unless `--with` names it, and it copies the SSH keys.
+`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and it installs no optional package unless `--with` names it.
 
 ## Checks
 
