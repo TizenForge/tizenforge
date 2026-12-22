@@ -59,31 +59,39 @@ tizenforge installs a signed package as it is. It signs an unsigned package with
 
 ## Test an app with `tizenforge run`
 
-`tizenforge run` tests one app with one command:
+Run these commands from a project folder or give the path to a built app. Pick the command for your target.
 
 ```sh
-tizenforge run .                                        # the default package of this flake
-tizenforge run . --dev                                  # a fast build with cargo, for a change of the code
-tizenforge run --root ../platform/templates/slint --keys down,screenshot,back   # with remote keys
-tizenforge run app.tpk --seconds 10                     # a built package
-tizenforge run app.apk                                           # an Android app
-tizenforge run app.apk --build --atl path:../android-translation-layer   # an Android app built with Nix
-tizenforge run org.example.hello --installed --keep     # the installed app, which stays open
+tizenforge run .
+tizenforge run . --dev
+tizenforge run app.tpk
+tizenforge run app.apk
+tizenforge run org.example.slint --installed
 ```
 
-The command does these steps:
+A normal run uses Developer Mode. It starts the app and returns immediately. The JSON result has `root: false`, no exit code and no screenshots or logs. Use the remote to leave the app.
 
-1. If the target is a flake reference, it builds it with `nix build`. The result must have one `.tpk` file. `--nix-args` gives more arguments to `nix build`. With `--dev`, it runs the `dev` command of the package instead. This command builds with cargo in the `target` folder of the app, without LTO. When the folders `loader` and `platform` are beside the app and are inputs of its flake, the build uses them in place of the locked revisions, and it does not change `flake.lock`. A path to a `.tpk` file is used as it is. System installs an `.apk` file, or with `--build` tizenforge builds the wrapper TPK, as [Android apps](#android-apps) describes.
-2. It signs the package if necessary, as [Certificates](#certificates) describes, and installs it with `vd_appinstall`. Unlike `tizenforge install`, it does not start the Home application or the on-boot services of the package.
-3. It starts the app with `appcmd:runapp` and waits `--seconds`. An app that already runs comes to the front.
-4. It does the steps of `--keys`: a remote key, a pause in seconds or `screenshot`. The keys are `up`, `down`, `left`, `right`, `enter`, `back`, `home` and `menu`. It sends a key only while the app runs.
-5. It takes a screenshot if `--keys` has no `screenshot`. A service gives no screenshot.
-6. It stops the app, or it lets the app run with `--keep`.
-7. It prints a JSON object and writes the logs and the screenshots to the folder `--out`. The default folder is `run` in the cache folder of tizenforge, `$XDG_CACHE_HOME/tizenforge/run` or `~/.cache/tizenforge/run`.
+### How the target affects the run
 
-With `--installed`, the target is the ID of an installed `.tpk` or `.wgt` package, and tizenforge does not do the steps 1 and 2. tizenforge gets the app from the package database. If the package has a window app and a service, tizenforge starts the window app.
+- A flake builds with `nix build`. The output must contain one TPK. Use `--nix-args` for additional build arguments.
+- For local changes, `--dev` runs the package’s development command. It builds with Cargo in the app’s `target` folder without LTO. If the flake uses Loader and Platform, it can use their neighboring checkouts without changing `flake.lock`.
+- Pass a TPK directly. For a WGT, use `tizenforge install` first and run the installed package by ID. The CLI [signs the package](#certificates) when needed. A run does not enable autostart for a new service.
+- For an APK, the CLI [builds a wrapper on the PC](#android-apps). To test a local runtime build, use `tizenforge run app.apk --build --atl path:../android-translation-layer`.
+- With `--installed`, supply a package ID. The CLI skips the build and installation. If the package has a window and a service, it opens the window.
 
-tizenforge installs and starts an app as `tizen install` and `tizen run` of Tizen Studio do. It pushes the package to `/home/owner/share/tmp/sdk_tools/tmp`, installs it with `vd_appinstall` in the restricted SDB shell and starts it with the SDB service `appcmd:runapp`. These steps need only Developer Mode. Without `--root`, `run` only installs and starts the app, and the result has `root: false`. The log, the exit code, the keys, the screenshots and the stop need `--root`.
+### Collect logs and screenshots
+
+Use `--root` for a timed test, an exit code, logs, remote keys or screenshots. These features require root access on the TV.
+
+```sh
+tizenforge run --root app.tpk --seconds 10
+tizenforge run --root ../platform/templates/slint --keys down,screenshot,back
+```
+
+1. The CLI starts the app or brings it to the front. It waits for the time set by `--seconds`.
+2. While the app runs, `--keys` sends a sequence of remote keys, pauses in seconds and screenshot requests. Available keys are `up`, `down`, `left`, `right`, `enter`, `back`, `home` and `menu`.
+3. If the sequence has no `screenshot`, the CLI attempts a capture. A service has no screenshot.
+4. The CLI stops the app unless you pass `--keep`. It prints JSON and writes logs and screenshots to `--out`. The default directory is `$XDG_CACHE_HOME/tizenforge/run` or `~/.cache/tizenforge/run`.
 
 ## The result
 
@@ -103,4 +111,4 @@ For a web app, tizenforge captures the screen with `enlightenment_info -dump_scr
 
 `tizenforge screenshot --root` takes a screenshot outside a run and changes no app. Without `--app`, it captures the screen with the compositor, so a GLES window can be black in the picture. With `--app <package>`, the running native app writes its own frame, as above. The default file is `~/.cache/tizenforge/screenshots/<time>.png`.
 
-`tizenforge key <keys>` sends the keys of `--keys` outside a run, to the app that has the focus. It accepts the same keys, pauses and `screenshot`, and writes its screenshots to `~/.cache/tizenforge/key`.
+`tizenforge key --root <keys>` sends the keys of `--keys` outside a run, to the app that has the focus. It accepts the same keys, pauses and `screenshot`, and writes its screenshots to `~/.cache/tizenforge/key`.
