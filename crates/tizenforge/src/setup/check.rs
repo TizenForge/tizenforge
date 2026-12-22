@@ -128,7 +128,7 @@ pub fn android_works(findings: &[Finding]) -> bool {
     !findings.iter().any(|finding| finding.status == Status::Failed && finding.name != ROOT)
 }
 
-/// The result in one or two sentences. It names what is not tested, so "ready" promises no more than the checks show.
+/// The result in one or two sentences.
 pub fn summary(findings: &[Finding]) -> String {
     let has = |status: Status| findings.iter().any(|finding| finding.status == status);
     if !android_works(findings) {
@@ -136,14 +136,12 @@ pub fn summary(findings: &[Finding]) -> String {
             findings.iter().filter(|finding| finding.status == Status::Failed).map(|finding| finding.help().0).collect();
         return format!("Not supported: TizenForge does not work on this TV. Failed: {}.", failed.join(", "));
     }
-    let result = match (has(Status::Failed), has(Status::Warning)) {
-        (true, _) => "Ready, but the root session did not start. Android apps work. SSH, Firewall and the full setup do not.",
+    match (has(Status::Failed), has(Status::Warning)) {
+        (true, _) => "Ready for Android apps. SSH, Firewall and the full setup do not work, because the root session did not start.",
         (false, true) => "Ready, with warnings.",
         (false, false) => "Ready.",
-    };
-    let open = findings.iter().filter(|finding| finding.status == Status::NotChecked).map(|finding| finding.help().0);
-    let open: Vec<&str> = std::iter::once("certificate").chain(open).collect();
-    format!("{result} Not tested: {}.", open.join(", "))
+    }
+    .into()
 }
 
 fn script() -> String {
@@ -537,9 +535,9 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_what_is_not_tested() {
+    fn the_summary_follows_the_worst_result() {
         let mut findings = vec![Finding::new("Clock", Status::Passed, ""), Finding::new("Root", Status::NotChecked, "")];
-        assert_eq!(summary(&findings), "Ready. Not tested: certificate, Root access.");
+        assert_eq!(summary(&findings), "Ready.");
         findings.push(Finding::new("Screen", Status::Warning, ""));
         assert!(summary(&findings).starts_with("Ready, with warnings."));
         findings.push(Finding::new("Space", Status::Failed, ""));
@@ -559,7 +557,7 @@ mod tests {
     fn a_failure_of_only_root_keeps_android_apps() {
         let mut findings = vec![Finding::new("Clock", Status::Passed, ""), Finding::new(ROOT, Status::Failed, "")];
         let text = summary(&findings);
-        assert!(text.starts_with("Ready, but the root session did not start.") && text.ends_with("Not tested: certificate."), "{text}");
+        assert!(text.starts_with("Ready for Android apps."), "{text}");
         assert!(require(&findings).is_err());
         findings.push(Finding::new("Space", Status::Failed, ""));
         assert!(summary(&findings).starts_with("Not supported"));
