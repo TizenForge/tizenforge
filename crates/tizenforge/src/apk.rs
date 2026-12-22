@@ -285,6 +285,7 @@ fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -
     };
     if install {
         let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
+        eprintln!("tizenforge: installing {} {}, which takes about one minute", package.title, package.version);
         install_package(host, &path, &Options::default())?;
     }
     Ok(install)

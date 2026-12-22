@@ -347,6 +347,7 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
         return Err(Error::message(format!("the key file {missing} does not exist")));
     }
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
+    eprintln!("tizenforge: installing {} {}", package.title, package.version);
     let out = install::install(session, &path, options)?;
     if package.name == "sshd" {
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
