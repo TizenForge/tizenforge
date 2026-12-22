@@ -20,10 +20,10 @@ For SSH, Firewall or full setup, use `tizenforge check --root`. This also tries 
 | Area | Evidence and limits |
 | --- | --- |
 | Android apps | SmartTube ran on the test TV. Most app tests did not include signing in. Google Play Services and 64-bit-only builds are unsupported. |
-| Launcher alone | The CLI can select a Home app without root. The standalone sequence still needs a TV test without System. |
+| Launcher alone | Switching to Launcher and back to Samsung Home worked without root. Launcher opened automatically after a TV restart without System. |
 | Check | An unreachable address produced connection guidance and exit code 1. A unit test covers failure of root alone. |
 | SSH installation | The interactive accept and cancel paths and the noninteractive prompt path were tested on the TV. |
-| Full setup | Setup completed on a TV with existing packages and reinstalled a missing tool. A clean installation remains unverified. |
+| Full setup | A second setup kept installed packages and restored the missing strace package. This test covered a repeat installation. |
 | Add-ons | HDMI Passthrough still needs a receiver test. USB Ethernet still needs an adapter test. |
 
 Use the [Android guide](run.md#android-apps) for package requirements. A successful check alone cannot establish that an app will sign in or play protected video.
