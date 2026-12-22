@@ -386,6 +386,11 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     Ok(out)
 }
 
+/// The TizenForge package that the argument of `install` names. A file wins over a name, but a folder does not.
+fn package_of_argument(folder: &Path, argument: &str) -> Option<Package> {
+    if folder.join(argument).is_file() { None } else { named_package(argument) }
+}
+
 /// The question of a command, or `None` without a terminal.
 fn confirm() -> Option<crate::install::Confirm> {
     crate::setup::ui::interactive().then_some(|question| crate::setup::ui::yes_no(question, false))
@@ -546,7 +551,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             } else if apk::is_apk(path)? {
                 print_json(&apk::install(&session, path, &atl, sign_dir.as_deref())?)?;
             } else {
-                let named = if path.exists() { None } else { named_package(&wgt) };
+                let named = package_of_argument(Path::new(""), &wgt);
                 if !ssh_keys.is_empty() && named.as_ref().is_none_or(|package| package.name != "sshd") {
                     return Err(Error::message("--ssh-key needs `tizenforge install ssh`"));
                 }
@@ -663,6 +668,15 @@ mod tests {
         let old = named_package("atl@0.1.0").unwrap();
         assert!(old.release_url("TizenForge", &old.asset()).ends_with("/v0.1.0/io.github.tizenforge.atl.tpk"));
         assert!(named_package("atl@").is_none() && named_package("atl@../x").is_none());
+    }
+
+    #[test]
+    fn a_folder_with_the_name_of_a_package_is_not_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("launcher")).unwrap();
+        fs::write(folder.path().join("firewall"), "").unwrap();
+        assert_eq!(package_of_argument(folder.path(), "launcher").unwrap().name, "launcher");
+        assert!(package_of_argument(folder.path(), "firewall").is_none());
     }
 
     #[test]
