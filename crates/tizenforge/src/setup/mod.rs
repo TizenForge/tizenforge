@@ -461,13 +461,6 @@ impl Run<'_> {
             println!("  - {} is not installed", package_name(id));
             return Ok(());
         }
-        if id == package("firewall").id {
-            let conf = format!("{APPS_RW}/{id}/data/firewall.conf");
-            let on = self.host.run(&format!("grep -q -E '^(mode (on|enforce)|wifi waits)' {} && echo on; true", q(&conf)), 30, false)?;
-            if on.trim() == "on" {
-                println!("  ! Firewall is on. Restart the TV to clear its rules");
-            }
-        }
         if let Err(error) = crate::install::uninstall(self.host, id) {
             println!("  ! {error}");
         }

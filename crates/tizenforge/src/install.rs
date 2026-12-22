@@ -470,6 +470,17 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
         }
         host.run(&release_wifi_script(), 30, false)?;
     }
+    let out = remove_package(host, package, root)?;
+    if package == FIREWALL {
+        let left = host.run(&firewall_script(), 60, false)?;
+        if !left.trim().is_empty() {
+            return Err(Error::message(format!("Firewall is removed, but its rules stay until a restart of the TV: {}", left.trim())));
+        }
+    }
+    Ok(out)
+}
+
+fn remove_package(host: &dyn Host, package: &str, root: bool) -> Result<String> {
     let error = match was_uninstall(host, package) {
         Ok(out) => return Ok(out),
         Err(error) => error,
@@ -492,6 +503,16 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
 }
 
 const FIREWALL: &str = "io.github.tizenforge.firewall";
+pub(crate) const CHAIN: &str = "TF_FIREWALL";
+
+/// The rules stay in the kernel after the removal of the firewall and can block the output of commands over SDB.
+pub(crate) fn firewall_script() -> String {
+    format!(
+        "for t in /usr/sbin/iptables /usr/sbin/ip6tables; do [ -x $t ] || continue; $t -S {CHAIN} > /dev/null 2>&1 || continue; \
+         while $t -D OUTPUT -j {CHAIN} 2> /dev/null; do :; done; $t -F {CHAIN} && $t -X {CHAIN} || echo \"$t: the chain {CHAIN} stays\"; done"
+    )
+}
+
 /// The firewall keeps this list outside its data folder, so it stays after an uninstall.
 pub(crate) const WIFI_LIST: &str = "/var/lib/connman/tizenforge-firewall.wifi";
 

@@ -73,7 +73,10 @@ impl Finding {
         const REPORT: &str = "Run `tizenforge report` and open an issue with the file";
         const RESTART: &str = "Restart the TV with a long press of the power button, then try again";
         match self.name {
-            "Commands" => ("Run a command", RESTART),
+            "Commands" => (
+                "Run a command",
+                "Disconnect the TV from power for 30 seconds, then try again. Rules of a removed firewall can block the output until then",
+            ),
             "Upload" => ("Upload a file", RESTART),
             "Installer" => ("App installer", RESTART),
             "TV" => ("Firmware", "It can still work. Send us the result with `tizenforge report`"),
@@ -134,6 +137,9 @@ pub fn summary(findings: &[Finding]) -> String {
     if !android_works(findings) {
         let failed: Vec<&str> =
             findings.iter().filter(|finding| finding.status == Status::Failed).map(|finding| finding.help().0).collect();
+        if findings.iter().any(|finding| finding.status == Status::Failed && finding.name == "Commands") {
+            return "Not checked: the TV did not return the output of a test command.".into();
+        }
         return format!("Not supported: TizenForge does not work on this TV. Failed: {}.", failed.join(", "));
     }
     match (has(Status::Failed), has(Status::Warning)) {
@@ -542,6 +548,8 @@ mod tests {
         assert!(summary(&findings).starts_with("Ready, with warnings."));
         findings.push(Finding::new("Space", Status::Failed, ""));
         assert!(summary(&findings).ends_with("Failed: Free space."));
+        let silent = [Finding::new("Commands", Status::Failed, "capture timed out")];
+        assert!(summary(&silent).starts_with("Not checked:"));
     }
 
     #[test]

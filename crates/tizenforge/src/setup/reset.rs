@@ -5,13 +5,12 @@ use super::source::Sources;
 use super::{COLD_BOOT_KEY, OnFailure, Options, Run, SAMSUNG_HOME, check_link, interactive, release_remotes, yes_no};
 use crate::error::{Error, Result};
 use crate::home::home_control;
-use crate::install::{WIFI_LIST, release_wifi_script, sql_literal};
+use crate::install::{CHAIN, WIFI_LIST, firewall_script, release_wifi_script, sql_literal};
 use crate::paths::{HARDENING, PARSER_DB, SDK_TMP};
 use crate::session::{Host, Session, quote as q};
 use serde_json::Value;
 
 const PREFIX: &str = "io.github.tizenforge.";
-const CHAIN: &str = "TF_FIREWALL";
 /// A comma list of package IDs that the reset keeps, for tests on a TV that other work uses.
 const KEEP_VARIABLE: &str = "TIZENFORGE_RESET_KEEP";
 /// The last packages to go, in this order: System has Startup, the Home app until the reset, and it holds the remotes.
@@ -34,13 +33,6 @@ fn leftovers(keep: &[String]) -> Vec<String> {
         folders.push(SYSTEM_ROOT.to_string());
     }
     folders
-}
-
-fn firewall_script() -> String {
-    format!(
-        "for t in /usr/sbin/iptables /usr/sbin/ip6tables; do [ -x $t ] || continue; $t -S {CHAIN} > /dev/null 2>&1 || continue; \
-         while $t -D OUTPUT -j {CHAIN} 2> /dev/null; do :; done; $t -F {CHAIN} && $t -X {CHAIN} || echo \"$t: the chain {CHAIN} stays\"; done"
-    )
 }
 
 fn firewall_present() -> String {

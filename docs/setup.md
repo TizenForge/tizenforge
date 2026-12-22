@@ -88,7 +88,7 @@ tizenforge setup --remove --all
 
 `--all` also uninstalls the TizenForge packages of the setup list that setup did not install. It asks first, because the removal deletes the data of these apps. `--yes` confirms without a question. `--dry-run` shows the steps.
 
-When TizenForge Firewall is On, its rules stay in the kernel after the removal until the next restart of the TV. `tizenforge reset` removes them at once.
+The removal of TizenForge Firewall also deletes its active rules. If you remove Firewall in the menu of the TV while it is On, the rules stay until the next restart.
 
 ## Go back to Samsung Home
 
