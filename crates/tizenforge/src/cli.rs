@@ -272,7 +272,7 @@ pub enum Commands {
     },
     /// Open a shell on the TV, with root if SSH (Root) runs.
     #[command(
-        after_help = "Examples:\n  tizenforge ssh\n  tizenforge ssh --user df -h\n\nFor the first connection, select Add a computer on the TV."
+        after_help = "Examples:\n  tizenforge ssh\n  tizenforge ssh --user df -h\n\nFor the first connection, select Pair a device on the TV."
     )]
     Ssh {
         /// Connect to SSH (User), without root, on port 2222

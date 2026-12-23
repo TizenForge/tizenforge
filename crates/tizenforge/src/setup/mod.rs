@@ -168,14 +168,14 @@ pub(crate) fn copy_keys(host: &dyn Host, package: &Package, files: &[PathBuf]) -
     Ok(true)
 }
 
-/// The user pairs a computer with the app of TizenForge SSH, so the CLI copies no key.
+/// The user pairs a device with the app of TizenForge SSH, so the CLI copies no key.
 pub(crate) fn pairing(package: &Package) -> String {
     let app = package.title.trim_start_matches("TizenForge ");
     let (user, more) = package
         .ssh()
         .map_or(("", ""), |login| if login.port == 22 { ("--root", "") } else { ("--user", " The app also starts the service.") });
     format!(
-        "To open a shell on the TV, open the app {app} on the TV and select `Add a computer`.{more} Then run `tizenforge ssh {user}` and type the code from the TV."
+        "To open a shell on the TV, open the app {app} on the TV and select `Pair a device`.{more} Then run `tizenforge ssh {user}` and type the code from the TV."
     )
 }
 

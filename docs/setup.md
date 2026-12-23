@@ -46,7 +46,7 @@ These are the optional packages:
 - `firewall` is TizenForge Firewall. Only the apps that you allow get network access.
 - `ssh-user` is SSH (User), an SSH server with SFTP on port 2222. Its shells run as `owner`, without root. `tizenforge install ssh-user` also installs it on a TV without root.
 - `ssh-root` is SSH (Root), the same server on port 22. Its shells run as `root` and have full control of the TV. Usually you need only one of the two packages.
-  - Setup copies no key. Open the app SSH (User) or SSH (Root) on the TV, select `Add a computer`, run `tizenforge ssh` and type the code from the TV.
+  - Setup copies no key. Open the app SSH (User) or SSH (Root) on the TV, select `Pair a device`, run `tizenforge ssh` and type the code from the TV.
   - For a script, `--ssh-key FILE` copies a public key file and adds the step `ssh-user-keys` or `ssh-root-keys`.
 - `python3` adds Python 3 with pip to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
 - `strace` adds strace to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
