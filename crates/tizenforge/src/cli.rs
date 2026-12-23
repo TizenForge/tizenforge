@@ -486,11 +486,17 @@ fn prepare_uninstall(host: &dyn Host, id: &str, ask: Option<install::Confirm>) -
         }
     }
     if is("launcher") || is("system") {
-        if !host.has_root()? {
-            let name = if is("launcher") { "Launcher" } else { "System" };
-            return Err(Error::message(format!("the uninstall of {name} needs root to restore the Home app:\n  {}", again(&["--root"]))));
+        if host.has_root()? {
+            crate::home::leave(host, id)?;
+        } else if is("system") {
+            return Err(Error::message(format!(
+                "the uninstall of System needs root to restore the Home app:\n  {}\nTo undo a setup without root:\n  tizenforge setup --remove --no-root",
+                again(&["--root"])
+            )));
+        } else {
+            // Tizen selects Samsung Home itself when the Home app is removed.
+            eprintln!("If the Launcher is your Home app, the TV goes back to Samsung Home.");
         }
-        crate::home::leave(host, id)?;
     }
     Ok(true)
 }
@@ -599,11 +605,19 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Power { output, action, mac, root } => {
-            let session = if action == "on" && !root.root { Session::new(require_host()?) } else { rooted(root)? };
+            let with_root = root.root;
+            let session = if action == "on" && !with_root { Session::new(require_host()?) } else { rooted(root)? };
             match action.as_str() {
                 "on" => {
                     let result = power::wake(&session, mac.as_deref(), 120)?;
-                    output.print(&result, || if result.woke { "The TV is on." } else { "The TV was already on." }.into())?;
+                    output.print(&result, || {
+                        match (result.woke, with_root) {
+                            (true, _) => "The TV is on.",
+                            (false, true) => "The TV was already on.",
+                            (false, false) => "The TV answers. If the screen is dark, use the remote. Only root can tell standby from on.",
+                        }
+                        .into()
+                    })?;
                 }
                 "off" => {
                     let result = power::power_off(&session, 600)?;

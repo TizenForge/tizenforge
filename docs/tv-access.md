@@ -29,11 +29,11 @@ A command uses root only with `--root`. Without this flag, tizenforge uses only 
 | Command | Access | Behavior |
 | --- | --- | --- |
 | `install` | SDB or Root | An APK, TPK or WGT installs with `vd_appinstall`. For an APK without `--root`, `sync` STAT and `appcmd:appinfo` show if the runtime and the app are on the TV. `--root` allows service startup flags and data folder preparation over SSH (Root), as [Root and autostart](run.md#root-and-autostart) describes. Reinstalling SSH (Root) starts its service with `appcmd` before it continues. |
-| `uninstall` | SDB or Root | tizenforge uses `appcmd:appinfo`, `shell:0 applist`, `sync` STAT and `vd_appuninstall`. `vd_appuninstall` does not know the apps that the root helpers of TizenForge System installed, so they need `--root` for `pkgcmd -u`. Firewall needs `--root`, because it can keep WiFi off at the start of the TV. The Launcher and System need `--root` to restore the Home app. |
+| `uninstall` | SDB or Root | tizenforge uses `appcmd:appinfo`, `shell:0 applist`, `sync` STAT and `vd_appuninstall`. `vd_appuninstall` does not know the apps that the root helpers of TizenForge System installed, so they need `--root` for `pkgcmd -u`. Firewall needs `--root`, because it can keep WiFi off at the start of the TV. System needs `--root` to restore the Home app. The Launcher does not, because the TV selects Samsung Home itself. |
 | `run` | SDB or Root | Without `--root`, tizenforge installs an installed TPK and starts the app with SDB services. The log, exit code, keys, screenshots and stop need `--root`. |
 | `home get` | Root | tizenforge runs the Python 3 helper over SSH (Root) and reads the choice of Startup. |
 | `home set` | Root | tizenforge changes the Home app through the Python 3 helper over SSH (Root). It needs the `python3` package of TizenForge SSH. |
-| `power on` | Root | tizenforge reads `memory/pm/state` over SSH (Root) to detect standby. It needs no access when the TV is off. |
+| `power on` | None or Root | Without `--root`, tizenforge sends Wake-on-LAN when the TV does not answer. With `--root`, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers. |
 | `check` | SDB and Root | Without `--root`, tizenforge checks the SDB services and installer. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |

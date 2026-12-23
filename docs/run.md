@@ -4,8 +4,8 @@
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh-user` or `firewall`. The names are those of `tizenforge setup --with`. For `ssh`, it asks for `ssh-user` or `ssh-root`, and without a terminal it prints both commands and stops. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge install launcher` installs the Launcher without root. A change of the Home app needs `--root`. With `--root` in a terminal, it asks if the Launcher becomes your home screen. Without root it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
-- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, the Launcher, System and each app that TizenForge System installed on the TV with its root helpers need `--root`.
-  - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly. This needs root.
+- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, System and each app that TizenForge System installed on the TV with its root helpers need `--root`.
+  - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly. Without root, the TV itself selects Samsung Home when the Home app is removed.
   - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it, on a TV without root with `--no-root`.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
 

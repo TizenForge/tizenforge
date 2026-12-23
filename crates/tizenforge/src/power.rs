@@ -177,6 +177,10 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
     let start = Instant::now();
     if session.reachable(5) {
         let _ = learn_mac(host);
+        // SDB has no service that shows the power state.
+        if !session.has_root()? {
+            return Ok(WakeResult { woke: false, seconds: 0 });
+        }
         let query = || session.read("vconftool get memory/pm/state");
         if !needs_wake(query, || session.reachable(5), std::thread::sleep)? {
             return Ok(WakeResult { woke: false, seconds: 0 });
