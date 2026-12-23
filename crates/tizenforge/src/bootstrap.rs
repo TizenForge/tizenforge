@@ -1,8 +1,8 @@
-//! Owner bootstrap of the TizenForge Root boot hook and of SSH (Root) from the SDB link.
+//! Owner bootstrap of the TizenForge Root boot script and of SSH (Root) from the SDB link.
 
 use crate::error::{Error, Result};
 use crate::install::{self, Autostart, Options};
-use crate::paths::{APPS_RW, ROOT_BACKUP, ROOT_HOOK, SDK_TMP};
+use crate::paths::{APPS_RW, ROOT_BACKUP, ROOT_BOOT_SCRIPT, SDK_TMP};
 use crate::session::{Host, Session, quote as q};
 use crate::setup::manifest;
 use crate::setup::source::Sources;
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use tizenforge_root_core::marker;
 use tizenforge_root_core::service;
 
-/// The hidden app that writes the boot hook as owner.
+/// The helper app that writes the boot script as owner.
 pub const BOOTSTRAP_APP: &str = "io.github.tizenforge.root.bootstrap";
-/// The package that provides the persistent root service.
+/// The package that provides the background root service.
 const ROOT_PACKAGE: &str = "io.github.tizenforge.root";
 /// The package that provides Startup, the boot Home app.
 const SYSTEM_PACKAGE: &str = "io.github.tizenforge.system";
@@ -38,27 +38,27 @@ fn ensure_package(host: &dyn Host, name: &str, sources: Option<&Sources>) -> Res
     Ok(())
 }
 
-/// Returns true when the installed boot hook differs from its saved vendor copy.
+/// Returns true when the installed boot script differs from its saved vendor copy.
 ///
-/// SDB sync cannot pull files and the shell whitelist has no file reader. The TizenForge hook is
-/// an AWK wrapper with an encoded supervisor, so its size differs from the vendor script. The SDB
-/// sync race writes the hook without a backup, because the owner context cannot read the vendor
-/// file; the heartbeat of the root service proves that hook replacement. Without a backup, any
-/// existing hook counts as installed.
-fn root_hook_installed(host: &Session) -> Result<bool> {
-    let Some(hook) = host.stat(ROOT_HOOK)? else {
+/// SDB sync cannot pull files and the shell whitelist has no file reader. The TizenForge boot script
+/// is an AWK wrapper with an encoded supervisor, so its size differs from the vendor script. The SDB
+/// sync write makes the boot script without a backup, because the owner context cannot read the vendor
+/// file; the heartbeat of the root service proves the change. Without a backup, any
+/// existing boot script counts as installed.
+fn root_boot_script_installed(host: &Session) -> Result<bool> {
+    let Some(boot_script) = host.stat(ROOT_BOOT_SCRIPT)? else {
         return Ok(false);
     };
     if let Some(backup) = host.stat(ROOT_BACKUP).ok().flatten() {
-        return Ok(hook.size != backup.size);
+        return Ok(boot_script.size != backup.size);
     }
     Ok(true)
 }
 
-/// Returns true when the Root package is installed, the hook replaced the vendor script, and the
-/// status file of the persistent root service changes within a heartbeat.
+/// Returns true when the Root package is installed, the boot script replaced the vendor script, and the
+/// status file of the background root service changes within a heartbeat.
 pub fn root_service_active(host: &Session) -> Result<bool> {
-    if !crate::install::pkgmgr_has(host, ROOT_PACKAGE)? || !root_hook_installed(host)? {
+    if !crate::install::pkgmgr_has(host, ROOT_PACKAGE)? || !root_boot_script_installed(host)? {
         return Ok(false);
     }
     let Some(first) = host.stat(service::STATUS_PATH)? else {
@@ -79,20 +79,20 @@ pub fn root_service_active(host: &Session) -> Result<bool> {
 
 fn random_token() -> Result<String> {
     let mut bytes = [0u8; 16];
-    OsRng.try_fill_bytes(&mut bytes).map_err(|error| Error::message(format!("cannot make a bootstrap token: {error}")))?;
+    OsRng.try_fill_bytes(&mut bytes).map_err(|error| Error::message(format!("cannot make a setup token: {error}")))?;
     Ok(hex::encode(bytes))
 }
 
-/// Asks the hidden owner app to write the boot hook through the SDB sync race.
+/// Asks the helper app to write the boot script through the SDB sync write.
 ///
 /// When `home` is given, the app also makes it the boot Home app before the root login exists.
-pub fn bootstrap_hook(host: &dyn Host, home: Option<&str>) -> Result<()> {
+pub fn write_boot_script(host: &dyn Host, home: Option<&str>) -> Result<()> {
     let token = random_token()?;
     let request = marker::encode_request(&token, home);
     host.push_to_sdk_tmp(request.as_bytes(), &marker::request_path(), 0o644)?;
     let launched = host.sdb_service(&format!("appcmd:runapp:{BOOTSTRAP_APP}"), 60)?;
     if !launched.contains("successfully launched") && !launched.contains("already running") {
-        return Err(Error::message(format!("the TV did not start {BOOTSTRAP_APP}: {}", launched.trim())));
+        return Err(Error::message(format!("the TV did not start the TizenForge Root helper: {}", launched.trim())));
     }
     let check = |host: &dyn Host| -> Result<Option<bool>> {
         if host.exists(&marker::result_path(&token, true))? {
@@ -103,15 +103,15 @@ pub fn bootstrap_hook(host: &dyn Host, home: Option<&str>) -> Result<()> {
         }
         Ok(None)
     };
-    // The bootstrap app needs the TV-local SDB connection. An SDB call from this PC during the
-    // race can end its streams, so wait before the first check and make only one late check.
+    // The helper app needs the TV-local SDB connection. An SDB call from this PC during the
+    // sync write can end its streams, so wait before the first check and make only one late check.
     let started = Instant::now();
     std::thread::sleep(Duration::from_secs(5));
     match check(host)? {
         Some(true) => return Ok(()),
         Some(false) => {
             return Err(Error::message(
-                "the root bootstrap app failed to write the boot hook or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
+                "the TizenForge Root helper failed to write the boot script or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
             ));
         }
         None => {}
@@ -123,7 +123,7 @@ pub fn bootstrap_hook(host: &dyn Host, home: Option<&str>) -> Result<()> {
     match check(host)? {
         Some(true) => Ok(()),
         Some(false) => Err(Error::message(
-            "the root bootstrap app failed to write the boot hook or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
+            "the TizenForge Root helper failed to write the boot script or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
         )),
         None => Err(Error::message("TizenForge Root gave no answer. Open TizenForge Root on the TV and check the result")),
     }
@@ -254,13 +254,13 @@ pub(crate) fn stage_user_key(host: &dyn Host, files: &[PathBuf]) -> Result<()> {
 
 fn ssh_login_message(host: &str) -> String {
     format!(
-        "SSH (Root) on {host} did not accept the bootstrap key. Check the private key for the public key in ~/.ssh or in --ssh-key, then run `tizenforge setup` again"
+        "SSH (Root) on {host} did not accept the setup key. Check the private key for the public key in ~/.ssh or in --ssh-key, then run `tizenforge setup` again"
     )
 }
 
-/// Stages the bootstrap key, writes the boot hook, and finishes the root-only work.
+/// Stages the setup key, writes the boot script, and finishes the root-only work.
 ///
-/// The first call stages the public key, writes the boot hook, and makes Startup the boot Home app
+/// The first call stages the public key, writes the boot script, and makes Startup the boot Home app
 /// over SDB. It needs TizenForge Root and SSH (Root) on the TV, which `setup` installs over SDB
 /// before this call. After the TV restarts, Startup autostarts SSH (Root), so the next call logs in
 /// and sets the key file and the autostart flags. The `install` command installs the two packages
@@ -276,7 +276,7 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
             }
             stage_key(host, ssh_keys, "root", ask_keys)?;
             let home = if crate::install::pkgmgr_has(host, SYSTEM_PACKAGE)? { Some(STARTUP_APP) } else { None };
-            bootstrap_hook(host, home)?;
+            write_boot_script(host, home)?;
             return Err(Error::RestartNeeded("TizenForge Root is installed. The TV must restart once to finish root setup".to_string()));
         }
         // After the restart Startup autostarts SSH (Root). Wait for the port and confirm the login.

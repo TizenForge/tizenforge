@@ -1,11 +1,11 @@
-//! `payload` gives no certificates in unit tests, so this test uses the library from the outside.
+//! `asset` gives no certificates in unit tests, so this test uses the library from the outside.
 
 use std::io::Write;
 
 #[test]
 fn an_unsigned_package_gets_both_signatures() {
-    if std::env::var_os("TIZENFORGE_PAYLOAD_DIR").is_none() {
-        eprintln!("skipped: TIZENFORGE_PAYLOAD_DIR is not set");
+    if std::env::var_os("TIZENFORGE_ASSETS_DIR").is_none() {
+        eprintln!("skipped: TIZENFORGE_ASSETS_DIR is not set");
         return;
     }
     let folder = tempfile::tempdir().unwrap();

@@ -614,15 +614,15 @@ impl Run<'_> {
         }
     }
 
-    /// Restores the vendor boot hook before the root package is removed.
-    fn restore_root_hook(&self) -> Result<()> {
+    /// Restores the vendor boot script before the root package is removed.
+    fn restore_root_boot_script(&self) -> Result<()> {
         if !self.root {
             return Ok(());
         }
         match self.host.run(&crate::vendor::restore_script(), 30, true) {
-            Ok(output) if output.trim() == "restored" => println!("  {} The vendor boot hook is back", ui::success()),
-            Ok(_) => println!("  {} The vendor boot hook was not restored", ui::failure()),
-            Err(error) => println!("  {} The vendor boot hook restore failed: {error}", ui::failure()),
+            Ok(output) if output.trim() == "restored" => println!("  {} The vendor boot script is back", ui::success()),
+            Ok(_) => println!("  {} The vendor boot script was not restored", ui::failure()),
+            Err(error) => println!("  {} The vendor boot script restore failed: {error}", ui::failure()),
         }
         Ok(())
     }
@@ -711,7 +711,7 @@ impl Run<'_> {
 
     fn rollback(&mut self) -> Result<()> {
         println!("Undoing the changes of setup");
-        self.restore_root_hook()?;
+        self.restore_root_boot_script()?;
         for index in self.record.changes_to_revert() {
             self.revert(index)?;
         }
@@ -965,7 +965,7 @@ fn choose_after_failure(options: &Options, step: Step, has_changes: bool) -> Res
 enum Outcome {
     Done,
     Accepted,
-    /// Root setup wrote the boot hook. The TV must restart, then the user runs the command again.
+    /// Root setup wrote the boot script. The TV must restart, then the user runs the command again.
     RestartNeeded,
     /// The user or an option ended the setup.
     Ended,
@@ -1033,7 +1033,7 @@ impl Run<'_> {
                     return Ok(Outcome::Done);
                 }
                 Err(Error::RestartNeeded(_)) => {
-                    println!("  {} The boot hook is ready. The TV must restart once to finish root setup.", ui::success());
+                    println!("  {} The boot script is ready. The TV must restart once to finish root setup.", ui::success());
                     return Ok(Outcome::RestartNeeded);
                 }
                 Err(error) => error,
@@ -1104,8 +1104,8 @@ fn next_steps(optional: &[String], root: bool) -> Vec<String> {
     lines
 }
 
-/// The first run of a setup with root. It installs every package over SDB as owner, asks the hidden
-/// owner app to write the boot hook and make Startup the boot Home app, and asks for one restart.
+/// The first run of a setup with root. It installs every package over SDB as owner, asks the helper
+/// owner app to write the boot script and make Startup the boot Home app, and asks for one restart.
 /// The optional root tools and the Home-key choice wait for the next run, which has root.
 fn bootstrap_steps() -> Vec<Step> {
     let mut steps = vec![Step::Info];
@@ -1142,7 +1142,7 @@ fn bootstrap(user: &Session, address: String, options: &Options, record: Record)
         println!();
         println!("{} {}", ui::dim(&format!("[{}/{}]", number + 1, steps.len())), step.title());
         match run.execute(step)? {
-            // Only the boot hook step can be accepted here. Without it the restart changes nothing.
+            // Only the boot script step can be accepted here. Without it the restart changes nothing.
             Outcome::Accepted if step == Step::Root => {
                 println!();
                 println!(
@@ -1300,7 +1300,7 @@ fn setup_part(address: String, options: &Options, continued: bool) -> Result<End
     let record = Record::load(&address)?.unwrap_or_default();
     let root = !options.no_root;
     // The first run of a setup with root has no root access yet. It installs every package over SDB as
-    // owner, makes Startup the boot Home app and writes the boot hook without root, and asks for one
+    // owner, makes Startup the boot Home app and writes the boot script without root, and asks for one
     // restart. After the restart Startup starts SSH (Root), System (Root) and the other boot services,
     // and the next run of setup finishes the root-only work.
     if root && !session.has_root()? {
@@ -1312,7 +1312,7 @@ fn setup_part(address: String, options: &Options, continued: bool) -> Result<End
             }
             return bootstrap(&user, address, options, record);
         }
-        // The boot hook is installed and the root service runs. Wait for SSH (Root), which Startup starts.
+        // The boot script is installed and the root service runs. Wait for SSH (Root), which Startup starts.
         crate::bootstrap::acquire_root(&session, Some(&options.sources), options.ssh_keys.as_deref(), false)?;
         if !session.has_root()? {
             return Err(Error::message(

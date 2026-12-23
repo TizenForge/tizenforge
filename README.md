@@ -63,7 +63,7 @@ After removing the last Android app, you can remove the shared runtime with `./t
 | Start Launcher and services together | [Full setup and removal](docs/setup.md) | Yes. [Without root](docs/setup.md#set-up-without-root), it has fewer functions |
 | Build a native TV app in Rust | [Platform SDK](https://github.com/TizenForge/platform) | No for a windowed app. Logs and remote control need root. |
 
-For a tool that requires root, `./tizenforge check --root` also tests SSH (Root). Root commands and file transfers use SSH (Root) on port 22. Installed packages and startup settings persist.
+For a tool that requires root, `./tizenforge check --root` also tests SSH (Root). Root commands and file transfers use SSH (Root) on port 22. Installed packages and startup settings stay.
 
 For example, `./tizenforge install firewall` asks before using root to enable autostart on a new install. Answer **n** to cancel without installing anything. Answer **y** to install and enable autostart. Without a terminal, the tool prints the choices and stops. See [Root and autostart](docs/run.md#root-and-autostart).
 

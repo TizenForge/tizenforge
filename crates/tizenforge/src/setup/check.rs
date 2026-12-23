@@ -3,7 +3,7 @@
 use super::manifest::Package;
 use super::tv::{self, TESTED_FIRMWARE};
 use crate::error::{Error, Result};
-use crate::paths::{PARSER_DB, ROOT_HOOK, SDK_TMP};
+use crate::paths::{PARSER_DB, ROOT_BOOT_SCRIPT, SDK_TMP};
 use crate::session::{Host, quote as q};
 use rand_core::{OsRng, RngCore};
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ const LIBRARIES: &[&str] = &[
     "libcapi-appfw-app-manager.so.0",
 ];
 const ROOT: &str = "Root";
-const ROOT_HOOK_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
+const ROOT_BOOT_SCRIPT_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
 const STATUS_BEGIN: &str = "__TIZENFORGE_ROOT_STATUS_BEGIN__";
 const STATUS_END: &str = "__TIZENFORGE_ROOT_STATUS_END__";
 const GRAPHICS: &[&str] = &["libEGL.so.1", "libGLESv2.so.2", "libwayland-client.so.0", "libtbm.so.1", "libwayland-tbm-client.so.0"];
@@ -398,7 +398,7 @@ fn elf_loader(host: &dyn Host) -> Finding {
     }
 }
 
-/// The state of the persistent root service, read from its status file.
+/// The state of the background root service, read from its status file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootService {
     Active(ServiceStatus),
@@ -410,10 +410,10 @@ enum RootService {
 
 fn root_status_script() -> String {
     format!(
-        "echo {STATUS_BEGIN}; cat {} 2>/dev/null; echo {STATUS_END}; if grep -q {marker} {hook} 2>/dev/null; then echo hook=yes; else echo hook=no; fi; echo \"now=$(date +%s)\"",
+        "echo {STATUS_BEGIN}; cat {} 2>/dev/null; echo {STATUS_END}; if grep -q {marker} {boot} 2>/dev/null; then echo boot=yes; else echo boot=no; fi; echo \"now=$(date +%s)\"",
         q(service::STATUS_PATH),
-        marker = q(ROOT_HOOK_MARKER),
-        hook = q(ROOT_HOOK),
+        marker = q(ROOT_BOOT_SCRIPT_MARKER),
+        boot = q(ROOT_BOOT_SCRIPT),
     )
 }
 
@@ -422,7 +422,7 @@ fn parse_root_service(text: &str) -> RootService {
     let mut found = false;
     let mut body = Vec::new();
     let mut now = None;
-    let mut hook = None;
+    let mut boot_script = None;
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
         if line == STATUS_BEGIN {
@@ -438,8 +438,8 @@ fn parse_root_service(text: &str) -> RootService {
             now = value.trim().parse::<u64>().ok();
             continue;
         }
-        if let Some(value) = line.strip_prefix("hook=") {
-            hook = Some(value.trim() == "yes");
+        if let Some(value) = line.strip_prefix("boot=") {
+            boot_script = Some(value.trim() == "yes");
             continue;
         }
         if inside {
@@ -461,11 +461,11 @@ fn parse_root_service(text: &str) -> RootService {
     let status = match ServiceStatus::parse(&body.join("\n")) {
         Ok(status) => status,
         Err(error) => {
-            return if hook == Some(false) { RootService::Absent } else { RootService::Invalid(error.to_string()) };
+            return if boot_script == Some(false) { RootService::Absent } else { RootService::Invalid(error.to_string()) };
         }
     };
     if status.uid != 0 {
-        return if hook == Some(false) {
+        return if boot_script == Some(false) {
             RootService::Absent
         } else {
             RootService::Invalid(format!("the root status has uid {}", status.uid))
@@ -473,7 +473,7 @@ fn parse_root_service(text: &str) -> RootService {
     }
     if status.fresh(now) {
         RootService::Active(status)
-    } else if hook == Some(false) {
+    } else if boot_script == Some(false) {
         RootService::Absent
     } else {
         RootService::Stale(status, now.saturating_sub(status.heartbeat))
@@ -710,10 +710,10 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        let stale_without_hook = root_status_output(&status, NOW + 20).replace("now=", "hook=no\nnow=");
-        assert_eq!(parse_root_service(&stale_without_hook), RootService::Absent);
-        let fresh_without_hook = root_status_output(&status, NOW).replace("now=", "hook=no\nnow=");
-        assert!(matches!(parse_root_service(&fresh_without_hook), RootService::Active(_)));
+        let stale_without_boot_script = root_status_output(&status, NOW + 20).replace("now=", "boot=no\nnow=");
+        assert_eq!(parse_root_service(&stale_without_boot_script), RootService::Absent);
+        let fresh_without_boot_script = root_status_output(&status, NOW).replace("now=", "boot=no\nnow=");
+        assert!(matches!(parse_root_service(&fresh_without_boot_script), RootService::Active(_)));
         assert!(matches!(parse_root_service(&format!("{STATUS_BEGIN}\n{status}")), RootService::Invalid(_)));
     }
 
@@ -857,7 +857,7 @@ mod tests {
         let status = root_status_script();
         assert!(std::process::Command::new("sh").args(["-n", "-c", &status]).status().unwrap().success());
         assert!(status.contains(service::STATUS_PATH), "{status}");
-        assert!(status.contains(ROOT_HOOK_MARKER), "{status}");
-        assert!(status.contains(ROOT_HOOK), "{status}");
+        assert!(status.contains(ROOT_BOOT_SCRIPT_MARKER), "{status}");
+        assert!(status.contains(ROOT_BOOT_SCRIPT), "{status}");
     }
 }

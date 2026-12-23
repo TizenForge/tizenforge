@@ -1,11 +1,11 @@
-# A static tizenforge for one Linux system, with the root payload in the binary. It needs no Nix on the PC.
+# A static tizenforge for one Linux system, with the root assets in the binary. It needs no Nix on the PC.
 {
   lib,
   stdenv,
   fetchurl,
   pkgsStatic,
   rustc-cross,
-  payload,
+  assets,
   platformSetup,
   bootSetup,
   cargoLock,
@@ -56,7 +56,7 @@ stdenv.mkDerivation {
   ];
   postPatch = platformSetup + bootSetup;
   env = {
-    TIZENFORGE_EMBED_PAYLOAD = payload;
+    TIZENFORGE_EMBED_ASSETS = assets;
     "CARGO_TARGET_${variable}_LINKER" = "${cc}/bin/${cc.targetPrefix}cc";
     "CARGO_TARGET_${variable}_RUSTFLAGS" = "-C target-feature=+crt-static";
     "CC_${builtins.replaceStrings [ "-" ] [ "_" ] target.triple}" = "${cc}/bin/${cc.targetPrefix}cc";
@@ -70,7 +70,7 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 target/${target.triple}/release/tizenforge $out/bin/tizenforge
-    # The license files for the release: the crates, also of the embedded root payload, musl and Rust std.
+    # The license files for the release: the crates, also of the embedded root assets, musl and Rust std.
     licenses=$out/share/licenses/tizenforge
     mkdir -p $licenses
     cp ${./LICENSE} $licenses/LICENSE

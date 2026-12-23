@@ -118,7 +118,7 @@
           rootPackages = root.packages.${system};
           platformSetup = platformSetupFor pkgs;
           bootSetup = rootSetupFor pkgs + sdbSetupFor pkgs;
-          payload = pkgs.runCommand "tizenforge-payload" { } ''
+          assets = pkgs.runCommand "tizenforge-assets" { } ''
             mkdir -p $out
             cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
             cp ${rootPackages.root-payload}/libtfloader.so $out/
@@ -131,7 +131,7 @@
             pkgs.callPackage ./package.nix (
               {
                 inherit
-                  payload
+                  assets
                   platformSetup
                   bootSetup
                   cargoLock
@@ -144,13 +144,13 @@
         {
           inherit
             pkgs
-            payload
+            assets
             ;
           tizenforge = packageWith { };
           tizenforge-static = pkgs.callPackage ./static.nix {
             inherit (loaderPackages) rustc-cross;
             inherit
-              payload
+              assets
               platformSetup
               bootSetup
               cargoLock
@@ -164,7 +164,7 @@
           pkgs = nixpkgs.legacyPackages.${system};
           built = buildFor pkgs;
           inherit (built)
-            payload
+            assets
             tizenforge
             tizenforge-static
             ;
@@ -188,7 +188,7 @@
               tizenforge-static
               tizenforge-clippy
               ;
-            tizenforge-payload = payload;
+            tizenforge-assets = assets;
           };
 
           checks.${system} = {

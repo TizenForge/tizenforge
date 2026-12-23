@@ -15,8 +15,8 @@ pub fn open(apks: &[PathBuf]) -> Result<App> {
 
 /// Writes the signed wrapper to `output`. `atl_root` is the `shared/res` folder of the ATL package on the TV.
 pub fn build_wrapper(app: &App, atl_root: &str, output: &Path, sign_dir: Option<&str>) -> Result<Built> {
-    let host_dll = payload_file("TizenForge.Loader.dll")?;
-    let elf_loader = payload_file("libtfloader.so")?;
+    let host_dll = asset_file("TizenForge.Loader.dll")?;
+    let elf_loader = asset_file("libtfloader.so")?;
     let runtime = Runtime { host_dll: host_dll.path(), elf_loader: elf_loader.path(), atl_root };
     let options = Options { runtime, icon: Icon::FromApk, art_options: Vec::new() };
     let (author, distributor) = crate::signing::keys(sign_dir)?;
@@ -25,8 +25,8 @@ pub fn build_wrapper(app: &App, atl_root: &str, output: &Path, sign_dir: Option<
 }
 
 /// The wrapper build takes the path of each host file.
-fn payload_file(name: &str) -> Result<tempfile::NamedTempFile> {
+fn asset_file(name: &str) -> Result<tempfile::NamedTempFile> {
     let mut file = tempfile::NamedTempFile::new()?;
-    file.write_all(&crate::session::payload(name)?)?;
+    file.write_all(&crate::session::asset(name)?)?;
     Ok(file)
 }

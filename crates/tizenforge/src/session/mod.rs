@@ -6,7 +6,7 @@ mod root;
 /// Typed wrappers around the SDB operations used by the session.
 pub mod sdb;
 
-pub use root::payload;
+pub use root::asset;
 
 use crate::error::{Error, Result, tail_chars};
 use crate::paths::SDK_TMP;

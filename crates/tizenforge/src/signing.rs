@@ -36,8 +36,8 @@ pub fn keys(sign_dir: Option<&str>) -> Result<(RsaKey, RsaKey)> {
     match sign_dir.map(Path::new) {
         Some(dir) => Ok((key_from_dir(dir, "author")?, key_from_dir(dir, "distributor")?)),
         None => Ok((
-            load_key(&crate::session::payload("sign/author.p12")?, AUTHOR_PASSWORD)?,
-            load_key(&crate::session::payload("sign/distributor.p12")?, DISTRIBUTOR_PASSWORD)?,
+            load_key(&crate::session::asset("sign/author.p12")?, AUTHOR_PASSWORD)?,
+            load_key(&crate::session::asset("sign/distributor.p12")?, DISTRIBUTOR_PASSWORD)?,
         )),
     }
 }

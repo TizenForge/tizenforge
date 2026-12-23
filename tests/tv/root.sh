@@ -31,7 +31,7 @@ verify() {
             echo \"TCP socket inode \$ino\"; exit 1
         fi
     done; echo no-tcp" | grep -q '^no-tcp' || fail "root service has a TCP socket"
-    on_tv 'grep -q TIZENFORGE-ROOT-HOOK /opt/etc/parseinfo.sh' || fail "boot hook marker is missing"
+    on_tv 'grep -q TIZENFORGE-ROOT-HOOK /opt/etc/parseinfo.sh' || fail "boot script marker is missing"
     on_tv 'vconftool get db/appfw/home_appid' | grep -q 'io.github.tizenforge.system.startup' ||
         fail "Startup is not the boot Home app"
     ssh-keygen -F "$TV_ADDRESS" | grep -q found || fail "known_hosts has no TV host key"
@@ -47,7 +47,7 @@ verify() {
         fail "tizenforge check --root failed"
     TV_HOST=$TV_ADDRESS "$tizenforge" home get >/dev/null || fail "root command over SSH failed"
     "$tizenforge" teardown "$TV_ADDRESS" --dry-run | tee /tmp/tizenforge-root-teardown-plan.txt |
-        grep -q 'the boot script of the TV' || fail "teardown plan restores no vendor hook"
+        grep -q 'the boot script of the TV' || fail "teardown plan restores no vendor boot script"
     grep -q -- '- TizenForge Root ' /tmp/tizenforge-root-teardown-plan.txt || fail "teardown plan removes no Root package"
     echo "root onion verify passed"
 }
@@ -60,9 +60,9 @@ setup_args() {
 }
 
 full() {
-    echo "Removing the current TizenForge packages and hook (destructive)"
+    echo "Removing the current TizenForge packages and boot script (destructive)"
     "$tizenforge" teardown "$TV_ADDRESS" --yes
-    echo "First run installs TizenForge Root and writes the boot hook"
+    echo "First run installs TizenForge Root and writes the boot script"
     setup_args
     # Without a terminal on its input, setup ends before the restart.
     "$tizenforge" "${setup_cmd[@]}" 2>&1 < /dev/null | tee /tmp/tizenforge-root-first.txt || true
@@ -78,14 +78,14 @@ after_restart() {
     TV_HOST=$TV_ADDRESS "$tizenforge" power reboot
     sleep 30
     "$0" verify
-    echo "Vendor hook restore and teardown"
+    echo "Vendor boot script restore and teardown"
     "$tizenforge" teardown "$TV_ADDRESS" --dry-run >/dev/null
     echo "Run the full removal only when SSH (Root) works after the reboot: $0 remove"
 }
 
 remove() {
     "$tizenforge" teardown "$TV_ADDRESS" --yes
-    echo "Root packages removed and the vendor hook restored."
+    echo "Root packages removed and the vendor boot script restored."
 }
 
 case "${1:-verify}" in

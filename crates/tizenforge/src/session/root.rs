@@ -32,22 +32,22 @@ const ROOT_LOGIN: SshLogin = SshLogin { user: SSH_USER, port: SSH_PORT, label: "
 const USER_LOGIN: SshLogin = SshLogin { user: USER_NAME, port: USER_PORT, label: "SSH (User)" };
 
 mod embedded {
-    include!(concat!(env!("OUT_DIR"), "/payload.rs"));
+    include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 }
 
-/// Returns a file from the embedded payload, or from `TIZENFORGE_PAYLOAD_DIR`.
-pub fn payload(name: &str) -> Result<Vec<u8>> {
+/// Returns a file from the embedded assets, or from `TIZENFORGE_ASSETS_DIR`.
+pub fn asset(name: &str) -> Result<Vec<u8>> {
     if cfg!(test) {
         return Ok(name.as_bytes().to_vec());
     }
-    if let Some(directory) = std::env::var_os("TIZENFORGE_PAYLOAD_DIR").filter(|value| !value.is_empty()) {
+    if let Some(directory) = std::env::var_os("TIZENFORGE_ASSETS_DIR").filter(|value| !value.is_empty()) {
         let path = std::path::Path::new(&directory).join(name);
-        return std::fs::read(&path).map_err(|error| Error::message(format!("missing payload {}: {error}", path.display())));
+        return std::fs::read(&path).map_err(|error| Error::message(format!("missing asset {}: {error}", path.display())));
     }
     if let Some((_, data)) = embedded::EMBEDDED.iter().find(|(file, _)| *file == name) {
         return Ok(data.to_vec());
     }
-    Err(Error::message("this tizenforge has no payload; use the release binary or the Nix package, or set TIZENFORGE_PAYLOAD_DIR"))
+    Err(Error::message("this tizenforge has no assets; use the release binary or the Nix package, or set TIZENFORGE_ASSETS_DIR"))
 }
 
 struct Capture {

@@ -10,7 +10,7 @@ pub enum Error {
     Link(String),
     /// An install stops because only root can keep or turn on autostart. The user can answer `question` in a terminal.
     AutostartNeedsRoot { question: String, text: String },
-    /// Root setup wrote the boot hook and needs one TV restart to finish. This is the normal halfway point, not a failure.
+    /// Root setup wrote the boot script and needs one TV restart to finish. This is the normal halfway point, not a failure.
     RestartNeeded(String),
     /// A local file or socket operation failed.
     Io(std::io::Error),

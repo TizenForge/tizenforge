@@ -49,7 +49,7 @@ fn leftovers(keep: &[String]) -> Vec<String> {
     folders
 }
 
-/// Stops the running root service and its supervisor after the hook is restored.
+/// Stops the running root service and its supervisor after the boot script is restored.
 fn stop_root_service_script() -> String {
     "for round in 1 2 3 4 5; do \
        pids=$(ps -eo pid,args | grep -F libtizenforge_root_service.so | grep -v grep | awk '{print $1}'); \
@@ -352,7 +352,7 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     let root_kept = keep.iter().any(|id| id == ROOT_PACKAGE_ID);
     let remove_root =
         !root_kept && (own_selected.iter().any(|(id, _)| id == ROOT_PACKAGE_ID) || setup_installed.iter().any(|id| id == ROOT_PACKAGE_ID));
-    let restore_hook = !root_kept && (full || remove_root);
+    let restore_boot_script = !root_kept && (full || remove_root);
     let change = home_change(&record, &open);
     let cold_boot = recorded_cold_boot(&record);
     let target_home = if let Some((previous, ..)) = &change {
@@ -390,7 +390,7 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     } else {
         format!("{} as your Home app, in place of {}", package_name(&target_home), package_name(&current))
     });
-    if restore_hook {
+    if restore_boot_script {
         plan.restore.push("the boot script of the TV".into());
     }
     if wifi_held {
@@ -449,11 +449,11 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     if let Err(error) = release_remotes(&session) {
         problems.push(error.to_string());
     }
-    if restore_hook {
+    if restore_boot_script {
         match session.run(&crate::vendor::restore_script(), 30, true) {
             Ok(output) if output.trim() == "restored" => println!("  {} The boot script of the TV is back", ui::success()),
-            Ok(_) => problems.push("the vendor boot hook did not report that it was restored".into()),
-            Err(error) => problems.push(format!("the vendor boot hook restore failed: {error}")),
+            Ok(_) => problems.push("the vendor boot script did not report that it was restored".into()),
+            Err(error) => problems.push(format!("the vendor boot script restore failed: {error}")),
         }
         let _ = session.run(&stop_root_service_script(), 30, false);
     }
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_restore_script_restores_the_vendor_backup() {
+    fn the_boot_script_restore_script_restores_the_vendor_backup() {
         let script = crate::vendor::restore_script();
         assert!(script.contains("tizenforge-parseinfo.sh.vendor"), "{script}");
         assert!(script.contains("/opt/etc/parseinfo.sh"), "{script}");

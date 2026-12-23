@@ -3,7 +3,7 @@
   rustPlatform,
   makeWrapper,
   util-linux,
-  payload,
+  assets,
   platformSetup,
   bootSetup,
   cargoLock,
@@ -38,11 +38,11 @@ rustPlatform.buildRustPackage {
   ];
   postPatch = platformSetup + bootSetup;
   doCheck = true;
-  # The signing test needs the development certificates of the payload.
-  preCheck = "export TIZENFORGE_PAYLOAD_DIR=${payload}";
+  # The signing test needs the development certificates of the assets.
+  preCheck = "export TIZENFORGE_ASSETS_DIR=${assets}";
   postInstall = ''
     wrapProgram $out/bin/tizenforge \
-      --set TIZENFORGE_PAYLOAD_DIR ${payload} \
+      --set TIZENFORGE_ASSETS_DIR ${assets} \
       --suffix PATH : ${
         lib.makeBinPath [
           util-linux
