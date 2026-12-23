@@ -59,7 +59,7 @@ With autostart, tizenforge sets `app_onboot` and `app_autorestart` in the packag
 
 With `--root`, tizenforge also creates the data folder `/home/owner/apps_rw/<package>/data` of a package with a service, with owner `owner`, group `system_share`, mode `2755` and SMACK label `User::Pkg::<package>`. `install` fails when a service does not start, but it still starts the other services. It starts the Home app again when the install ended it.
 
-Some packages work only with root, for example SSH (Root) and Firewall. With `--root`, tizenforge uses SSH (Root). When SSH (Root) is not ready, tizenforge can start the root setup after a question in a terminal. It installs nothing when this fails. Without `--root`, it only warns when the project did not test the firmware.
+Some packages work only with root, for example SSH (Root) and Firewall. With `--root`, tizenforge uses SSH (Root). When SSH (Root) is not ready, tizenforge can start the root setup after a question in a terminal. It installs nothing when this fails. Without `--root`, it only warns when the firmware build is newer than 2026-11.
 
 ## Output
 

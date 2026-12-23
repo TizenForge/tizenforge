@@ -20,6 +20,7 @@ pub struct FirmwareInfo {
     pub model: String,
     pub tizen: String,
     pub firmware: String,
+    pub build: String,
 }
 
 /// What the probe found for the .NET runtime.
@@ -167,7 +168,8 @@ fn decode_firmware(encoded: &str) -> Option<FirmwareInfo> {
     let model = parts.next()?.to_string();
     let tizen = parts.next()?.to_string();
     let firmware = parts.next()?.to_string();
-    (parts.next().is_none()).then_some(FirmwareInfo { model, tizen, firmware })
+    let build = parts.next()?.to_string();
+    (parts.next().is_none()).then_some(FirmwareInfo { model, tizen, firmware, build })
 }
 
 #[cfg(test)]
@@ -316,7 +318,7 @@ mod tests {
     fn the_probe_markers_fill_the_extra_facts() {
         let token = "0123456789abcdef0123456789abcdef";
         let prefix = format!("{RESULT_PREFIX}{token}.");
-        let encoded = hex::encode("T-PTMCDEUC\x1f7.0.0\x1fT-PTMCDEUC-2000.2");
+        let encoded = hex::encode("T-PTMCDEUC\x1f7.0.0\x1fT-PTMCDEUC-2005.3\x1f2026-11-13");
         let mut result = expected();
         parse_markers(
             &[
@@ -332,7 +334,12 @@ mod tests {
         );
         assert_eq!(
             result.firmware,
-            Some(FirmwareInfo { model: "T-PTMCDEUC".into(), tizen: "7.0.0".into(), firmware: "T-PTMCDEUC-2000.2".into() })
+            Some(FirmwareInfo {
+                model: "T-PTMCDEUC".into(),
+                tizen: "7.0.0".into(),
+                firmware: "T-PTMCDEUC-2005.3".into(),
+                build: "2026-11-13".into(),
+            })
         );
         assert_eq!(result.runtime, RuntimeState::Supported);
         assert_eq!(result.wayland, Some(true));

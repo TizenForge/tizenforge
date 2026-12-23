@@ -3,7 +3,7 @@
 
 use super::manifest::Package;
 use super::probe::{self, ProbeResult, RuntimeState};
-use super::tv::{self, TESTED_FIRMWARE};
+use super::tv::{self, TESTED_BUILD_MONTH};
 use crate::error::{Error, Result};
 use crate::paths::{PARSER_DB, ROOT_BOOT_SCRIPT, SDK_TMP};
 use crate::session::{Host, quote as q};
@@ -345,6 +345,7 @@ fn probe_findings(result: &ProbeResult, android: bool) -> Vec<Finding> {
             model: info.model.clone(),
             tizen: info.tizen.clone(),
             firmware: info.firmware.clone(),
+            build: info.build.clone(),
             board: String::new(),
         }),
         None => Finding::new("TV", Status::NotChecked, "SDB cannot read the firmware files; test with `tizenforge check --root`"),
@@ -416,13 +417,16 @@ fn installer(host: &dyn Host) -> Finding {
 }
 
 fn firmware(info: &tv::TvInfo) -> Finding {
-    let text = format!("Tizen {}, firmware {}", info.tizen, info.firmware);
+    let mut text = format!("Tizen {}, firmware {}", info.tizen, info.firmware);
+    if !info.build.is_empty() {
+        text.push_str(&format!(", build {}", info.build));
+    }
     if info.tizen.is_empty() {
         Finding::new("TV", Status::Warning, "the TV does not tell its Tizen version")
-    } else if info.firmware == TESTED_FIRMWARE {
-        Finding::new("TV", Status::Passed, text)
+    } else if tv::firmware_is_newer(&info.build) {
+        Finding::new("TV", Status::Warning, format!("{text}. The project tested firmware builds up to {TESTED_BUILD_MONTH}"))
     } else {
-        Finding::new("TV", Status::Warning, format!("{text}. The project tested only {TESTED_FIRMWARE}"))
+        Finding::new("TV", Status::Passed, text)
     }
 }
 
@@ -1016,7 +1020,12 @@ mod tests {
             libraries: 18,
             symbols: 142,
             loaded: 17,
-            firmware: Some(probe::FirmwareInfo { model: "T-PTMCDEUC".into(), tizen: "7.0.0".into(), firmware: "T-PTMCDEUC-2000.2".into() }),
+            firmware: Some(probe::FirmwareInfo {
+                model: "T-PTMCDEUC".into(),
+                tizen: "7.0.0".into(),
+                firmware: "T-PTMCDEUC-2005.3".into(),
+                build: "2026-11-13".into(),
+            }),
             runtime: RuntimeState::Supported,
             wayland: Some(true),
             space: Some(2_000_000_000),
@@ -1032,8 +1041,29 @@ mod tests {
         let loader = findings.iter().find(|finding| finding.name == "ELF loader").unwrap();
         assert_eq!(loader.text, "18 libraries, 142 functions, 17 load tests passed");
         let tv = findings.iter().find(|finding| finding.name == "TV").unwrap();
-        assert_eq!(tv.text, "Tizen 7.0.0, firmware T-PTMCDEUC-2000.2");
+        assert_eq!(tv.text, "Tizen 7.0.0, firmware T-PTMCDEUC-2005.3, build 2026-11-13");
         assert!(require(&findings).is_ok());
+    }
+
+    #[test]
+    fn only_firmware_builds_newer_than_tested_warn() {
+        let info = |firmware: &str, build: &str| tv::TvInfo {
+            model: "T-PTMCDEUC".into(),
+            tizen: "7.0.0".into(),
+            firmware: firmware.into(),
+            build: build.into(),
+            board: String::new(),
+        };
+        let current = firmware(&info("T-PTMCDEUC-2005.3", "2026-11-13"));
+        assert_eq!(current.status, Status::Passed);
+        assert_eq!(current.text, "Tizen 7.0.0, firmware T-PTMCDEUC-2005.3, build 2026-11-13");
+        let older = firmware(&info("T-PTMCDEUC-2000.2", "2025-01-01"));
+        assert_eq!(older.status, Status::Passed);
+        let unknown = firmware(&info("T-PTMCDEUC-2000.2", ""));
+        assert_eq!(unknown.status, Status::Passed);
+        let newer = firmware(&info("T-PTMCDEUC-2005.3", "2026-12-01"));
+        assert_eq!(newer.status, Status::Warning);
+        assert!(newer.text.contains("firmware builds up to 2026-11"), "{}", newer.text);
     }
 
     #[test]

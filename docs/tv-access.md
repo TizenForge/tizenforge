@@ -39,7 +39,7 @@ The table below gives the access that each command uses. Without root, tizenforg
 | `home set --boot` | SSH (User) or Root | The helper writes the three vconf keys of the start setting. |
 | `home set` | Root | tizenforge changes the Home app through the Python 3 helper over SSH (Root). It needs the `python3` package of TizenForge SSH. |
 | `power on` | None or Root | tizenforge sends Wake-on-LAN when the TV does not answer. When the TV has root, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers. |
-| `check` | SDB and Root | Without `--root`, tizenforge checks the SDB services and installer. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
+| `check` | SDB and Root | Without `--root`, tizenforge installs the probe app over SDB, runs it, removes it and checks the TV facts, libraries and Rust programs. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
 | `setup` | Root, SDB or SSH (User) | A setup without root installs packages over SDB and copies the keys to SSH (User). Steps that read TV files need SSH (Root). |

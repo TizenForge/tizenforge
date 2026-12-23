@@ -185,10 +185,7 @@ fn write_marker(directory: &Path, token: &str, suffix: &str) -> io::Result<()> {
 }
 
 fn write_result(path: &Path) -> io::Result<()> {
-    let pending: PathBuf = path.with_file_name(format!(
-        ".{}.pending",
-        path.file_name().and_then(|name| name.to_str()).unwrap_or("result")
-    ));
+    let pending: PathBuf = path.with_file_name(format!(".{}.pending", path.file_name().and_then(|name| name.to_str()).unwrap_or("result")));
     let _ = fs::remove_file(&pending);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&pending)?;
     file.write_all(b"ok\n")?;
@@ -203,6 +200,32 @@ fn field(text: &str, key: &str) -> Option<String> {
     })
 }
 
+fn date_from_text(text: &str) -> Option<String> {
+    let mut run = String::new();
+    for ch in text.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+        } else {
+            if run.len() >= 8
+                && let Some(date) = date_from_digits(&run[..8])
+            {
+                return Some(date);
+            }
+            run.clear();
+        }
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    (digits.len() == 8).then(|| date_from_digits(&digits)).flatten()
+}
+
+fn date_from_digits(digits: &str) -> Option<String> {
+    let year: u32 = digits[0..4].parse().ok()?;
+    let month: u32 = digits[4..6].parse().ok()?;
+    let day: u32 = digits[6..8].parse().ok()?;
+    ((1990..=2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
 fn firmware_marker() -> String {
     let prd = fs::read_to_string(PRD_INFO);
     let os = fs::read_to_string(OS_RELEASE);
@@ -214,7 +237,12 @@ fn firmware_marker() -> String {
     let model = field(&prd, "Model").or_else(|| field(&os, "Model")).unwrap_or_default();
     let tizen = field(&os, "VERSION_ID").unwrap_or_default();
     let firmware = field(&prd, "Version").unwrap_or_default();
-    format!("firmware.{}", hex_encode(format!("{model}\x1f{tizen}\x1f{firmware}").as_bytes()))
+    let build = field(&prd, "Date")
+        .and_then(|value| date_from_text(&value))
+        .or_else(|| field(&prd, "Build").and_then(|value| date_from_text(&value)))
+        .or_else(|| field(&os, "BUILD_ID").and_then(|value| date_from_text(&value)))
+        .unwrap_or_default();
+    format!("firmware.{}", hex_encode(format!("{model}\x1f{tizen}\x1f{firmware}\x1f{build}").as_bytes()))
 }
 
 fn parse_apphost_version(text: &str) -> Option<(u32, u32)> {
@@ -308,8 +336,7 @@ fn screen_state() -> Option<bool> {
             libc::dlclose(handle);
             return None;
         }
-        let function: unsafe extern "C" fn(*const libc::c_char, *mut libc::c_int) -> libc::c_int =
-            std::mem::transmute(pointer);
+        let function: unsafe extern "C" fn(*const libc::c_char, *mut libc::c_int) -> libc::c_int = std::mem::transmute(pointer);
         let key = CString::new("memory/pm/state").ok();
         let Some(key) = key else {
             libc::dlclose(handle);
@@ -396,6 +423,10 @@ mod tests {
     #[test]
     fn tv_facts_use_safe_file_names() {
         assert_eq!(hex_encode(b"test"), "74657374");
+        assert_eq!(date_from_text("2026-11-13"), Some("2026-11-13".into()));
+        assert_eq!(date_from_text("TIZEN-TRUNK2023-RELEASE_20261113.2"), Some("2026-11-13".into()));
+        assert_eq!(date_from_text("T-PTMCDEUC-REL-202611131302"), Some("2026-11-13".into()));
+        assert_eq!(date_from_text("x"), None);
         assert_eq!(parse_apphost_version("6.0.9"), Some((6, 0)));
         assert_eq!(parse_apphost_version("3.1.3"), Some((3, 1)));
         assert_eq!(parse_apphost_version("6.0"), None);

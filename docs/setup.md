@@ -2,7 +2,7 @@
 
 `tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. Setup normally uses root. `tizenforge teardown` removes TizenForge and restores Samsung Home. For a TV without root, see [Set up without root](#set-up-without-root).
 
-The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2`. Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
+The project tested setup on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2` and `T-PTMCDEUC-2005.3` (build 2026-11-13). Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
 
 ## Before you start
 
@@ -27,7 +27,7 @@ Without an address, tizenforge uses `TV_HOST`, then the address that setup saved
 Setup has three parts:
 
 1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root-access`). The first run installs the root packages over SDB and sets Startup as the boot Home app. Then you must restart the TV once, and setup opens TizenForge Root on the TV, which also asks for the restart. In a terminal, setup waits for the restart and continues by itself; without a terminal, it ends before the restart and you run the same command again. After the restart, setup finishes root setup. It copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix, and you can try again or type another address. See [Connection problems](#connection-problems).
-   Before it uses root, setup does the SDB checks of `tizenforge check` that need no app: the SDB services and the installer. This step installs nothing. After the questions and the confirmation, setup installs the probe app through SDB, runs it and removes it again before the package steps. The probe app loads the system libraries and functions of TizenForge apps in the owner context, and it reads TV facts that SDB cannot read. If the probe app fails, setup stops before it installs any TizenForge package. When SSH (Root) works, `tizenforge check --root` tests the full list over SSH. An unknown firmware, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
+   Before it uses root, setup does the SDB checks of `tizenforge check` that need no app: the SDB services and the installer. This step installs nothing. After the questions and the confirmation, setup installs the probe app through SDB, runs it and removes it again before the package steps. The probe app loads the system libraries and functions of TizenForge apps in the owner context, and it reads TV facts that SDB cannot read. If the probe app fails, setup stops before it installs any TizenForge package. When SSH (Root) works, `tizenforge check --root` tests the full list over SSH. A firmware build newer than 2026-11, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
 2. It asks for the optional packages and for the public keys. Then it shows the steps and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
 3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
 

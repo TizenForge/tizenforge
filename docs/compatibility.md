@@ -1,6 +1,6 @@
 # What works on a Samsung TV
 
-We tested a Samsung S90C with Tizen 7.0 and firmware `T-PTMCDEUC-2000.2`. Other models and firmware versions remain unverified. The PC tool runs on Linux for x86_64 or aarch64. The TV runs 32-bit ARM code.
+We tested a Samsung S90C with Tizen 7.0 and firmware `T-PTMCDEUC-2000.2` and `T-PTMCDEUC-2005.3` (build 2026-11-13). Other models and firmware versions remain unverified. The PC tool runs on Linux for x86_64 or aarch64. The TV runs 32-bit ARM code.
 
 ## Read the result
 
@@ -9,7 +9,7 @@ Turn on [Developer Mode](setup.md#before-you-start) before running the check. Th
 | Result | What to do |
 | --- | --- |
 | Ready | Try one compatible app. The check cannot tell whether the TV will accept its certificate. |
-| Ready, with warnings | Read each warning. For example, an unfamiliar firmware version can trigger a warning. |
+| Ready, with warnings | Read each warning. For example, a firmware build newer than 2026-11 can trigger a warning. |
 | Not supported | Stop and review the failed checks. |
 | The connection fails | Check both addresses, restart the TV and follow the [connection guide](setup.md#connection-problems). |
 
@@ -23,7 +23,7 @@ For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`.
 | Launcher alone | With System removed, switching Home in both directions and updating Launcher worked. Launcher opened after a restart. After a stop, it reopened with one press of Home. Home control uses the TizenForge root TFR1 helper when root is available. Without root, System uses the redirect method. |
 | Check | A check over SDB ran the probe app and removed it. The probe checked the libraries and functions of Rust programs and TV facts such as firmware, free space and the .NET runtime. A unit test covers failure of root alone. |
 | SSH installation | The interactive accept and cancel paths and the noninteractive prompt path were tested on the TV. |
-| Full setup | On the tested firmware, a second setup kept installed packages and restored the missing strace package. Newer firmware blocks the SDK command shell, so TizenForge uses SSH (Root) for file reads and commands. |
+| Full setup | On the tested firmware versions, a second setup kept installed packages and restored the missing strace package. Newer firmware blocks the SDK command shell, so TizenForge uses SSH (Root) for file reads and commands. |
 | Add-ons | HDMI Passthrough still needs a receiver test. USB Ethernet still needs an adapter test. |
 
 Use the [Android guide](run.md#android-apps) for package requirements. A successful check alone cannot establish that an app will sign in or play protected video.

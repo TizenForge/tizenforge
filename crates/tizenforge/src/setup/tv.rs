@@ -8,8 +8,9 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 pub const SDB_PORT: u16 = 26101;
-/// The firmware of the TV that the project tests.
-pub const TESTED_FIRMWARE: &str = "T-PTMCDEUC-2000.2";
+/// The newest firmware build month that the project tests, as `YYYY-MM`.
+pub const TESTED_BUILD_MONTH: &str = "2026-11";
+const TESTED_BUILD: (u32, u32) = (2026, 11);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TvInfo {
@@ -19,6 +20,9 @@ pub struct TvInfo {
     pub tizen: String,
     /// The firmware version, for example `T-PTMCDEUC-2000.2`.
     pub firmware: String,
+    /// The build date of the firmware, as `YYYY-MM-DD`.
+    #[serde(default)]
+    pub build: String,
     /// The SoC name of the device tree.
     #[serde(default)]
     pub board: String,
@@ -34,11 +38,59 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+/// Returns the date in a build string as `YYYY-MM-DD`.
+pub fn build_date(text: &str) -> Option<String> {
+    let mut run = String::new();
+    for ch in text.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+        } else {
+            if run.len() >= 8
+                && let Some(date) = date_from_digits(&run[..8])
+            {
+                return Some(date);
+            }
+            run.clear();
+        }
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    (digits.len() == 8).then(|| date_from_digits(&digits)).flatten()
+}
+
+fn date_from_digits(digits: &str) -> Option<String> {
+    let year: u32 = digits[0..4].parse().ok()?;
+    let month: u32 = digits[4..6].parse().ok()?;
+    let day: u32 = digits[6..8].parse().ok()?;
+    ((1990..=2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn info_build(text: &str) -> String {
+    field(text, "Date")
+        .and_then(build_date)
+        .or_else(|| field(text, "Build").and_then(build_date))
+        .or_else(|| field(text, "BUILD_ID").and_then(build_date))
+        .unwrap_or_default()
+}
+
+/// Returns whether a build date is newer than the newest build that the project tests.
+pub fn firmware_is_newer(build: &str) -> bool {
+    let digits: String = build.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() < 6 {
+        return false;
+    }
+    match (digits[0..4].parse::<u32>(), digits[4..6].parse::<u32>()) {
+        (Ok(year), Ok(month)) => (year, month) > TESTED_BUILD,
+        _ => false,
+    }
+}
+
 pub fn parse_info(text: &str) -> TvInfo {
     TvInfo {
         model: field(text, "Model").unwrap_or("").to_string(),
         tizen: field(text, "VERSION_ID").unwrap_or("").to_string(),
         firmware: field(text, "Version").unwrap_or("").to_string(),
+        build: info_build(text),
         board: field(text, "Board").unwrap_or("").to_string(),
     }
 }
@@ -174,10 +226,25 @@ mod tests {
                 model: "T-PTMCDEUC".into(),
                 tizen: "7.0.0".into(),
                 firmware: "T-PTMCDEUC-2000.2".into(),
+                build: String::new(),
                 board: "Samsung DTV based on PontusM SoC".into()
             }
         );
         assert_eq!(parse_info(""), TvInfo::default());
+    }
+
+    #[test]
+    fn the_build_date_comes_from_the_build_fields() {
+        assert_eq!(build_date("2026-11-13"), Some("2026-11-13".into()));
+        assert_eq!(build_date("TIZEN-TRUNK2023-PontusM-HOTFIX-RELEASE_20261113.2"), Some("2026-11-13".into()));
+        assert_eq!(build_date("T-PTMCDEUC-REL-202611131302"), Some("2026-11-13".into()));
+        assert_eq!(build_date("x"), None);
+        let text = "[Version]\nModel=T-PTMCDEUC;\nVersion=T-PTMCDEUC-2005.3;\nBuild=TIZEN-TRUNK2023-RELEASE_20261113.2;\nDate=2026-11-13;\n\nNAME=Tizen\nVERSION_ID=7.0.0\n";
+        assert_eq!(parse_info(text).build, "2026-11-13");
+        assert!(firmware_is_newer("2026-12-01"));
+        assert!(!firmware_is_newer("2026-11-13"));
+        assert!(!firmware_is_newer("2025-01-01"));
+        assert!(!firmware_is_newer(""));
     }
 
     #[test]

@@ -875,7 +875,11 @@ fn authorized_keys(package: &Package) -> String {
 /// Accepts the partial identity that SDB gives before SSH (Root) works.
 fn info_check(info: &tv::TvInfo) -> Result<String> {
     if !info.tizen.is_empty() && !info.firmware.is_empty() {
-        Ok(format!("The TV has Tizen {} and the firmware {}", info.tizen, info.firmware))
+        let mut text = format!("The TV has Tizen {} and the firmware {}", info.tizen, info.firmware);
+        if !info.build.is_empty() {
+            text.push_str(&format!(" (build {})", info.build));
+        }
+        Ok(text)
     } else if !info.board.is_empty() {
         Ok(format!(
             "SDB can read only the architecture {} yet. Setup reads the model, the Tizen version and the firmware after SSH (Root) works",
@@ -1456,10 +1460,8 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
             }
             Outcome::Done | Outcome::Accepted => {}
         }
-        if step == Step::Info
-            && run.record.info.as_ref().is_some_and(|info| !info.firmware.is_empty() && info.firmware != tv::TESTED_FIRMWARE)
-        {
-            println!("  ! The project tested only the firmware {}, so a step can fail on this TV", tv::TESTED_FIRMWARE);
+        if step == Step::Info && run.record.info.as_ref().is_some_and(|info| tv::firmware_is_newer(&info.build)) {
+            println!("  ! The TV has a firmware build newer than {}, so a step can fail on this TV", tv::TESTED_BUILD_MONTH);
         }
     }
 
