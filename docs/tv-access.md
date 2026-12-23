@@ -2,19 +2,22 @@
 
 - `tizenforge ssh [<args>]` runs `ssh` with the arguments, for example `tizenforge ssh df -h`. It needs SSH (User) or SSH (Root).
   - It connects as `root` when port 22 answers, and otherwise as `owner` on port 2222. `--root` or `--user` before the arguments selects one.
-- `tizenforge exec --root <command>` runs one root shell command on the TV and exits with the exit code of the command. Give the commands as a string, because the TV refuses unsigned script files. [What the TV allows](https://github.com/TizenForge/loader/blob/main/docs/uep.md#executable-files) of loader describes the check.
-- `tizenforge push --root <files> <folder>` copies local files to a folder on the TV.
-- `tizenforge pull --root <remote> <local>` copies a file from the TV. It splits a large file in the TV staging folder, so the source folder can be read-only.
+- `tizenforge exec <command>` runs one root shell command on the TV and exits with the exit code of the command. Give the commands as a string, because the TV refuses unsigned script files. [What the TV allows](https://github.com/TizenForge/loader/blob/main/docs/uep.md#executable-files) of loader describes the check.
+- `tizenforge push <files> <folder>` copies local files to a folder on the TV.
+- `tizenforge pull <remote> <local>` copies a file from the TV. It splits a large file in the TV staging folder, so the source folder can be read-only.
 
 ## Home app, vconf and power
 
-- `tizenforge home get` prints the current Home app. With `--json` or in a pipe, it also prints the autostart and cold boot settings. When TizenForge Startup is the Home app, it also prints `chosen`, the app that Startup opens.
-- `tizenforge home set <app>` makes an installed app the Home app. When Startup is the Home app, it changes `chosen`. `tizenforge home set --tv <app>` replaces Startup.
-- `tizenforge vconf --root get <key>...` prints the type and value of each key.
-- `tizenforge vconf --root set <type> <key> <value>...` writes one or more keys and reads them back. The types are `string`, `int`, `double` and `bool`.
-- `tizenforge power on` sends Wake-on-LAN and waits for SDB. It uses `--mac`, then the neighbour table of the PC, then the last MAC address that it saved. If the TV is already on, tizenforge sends no packet. In standby the S90C ignores Wake-on-LAN while its network still answers. tizenforge then waits up to 1200 s until the network stops, and sends the packet after that. The network stopped after about 2 minutes in one measurement and after about 9 minutes in another.
-- `tizenforge power --root off` presses the power key of the TV and waits up to 600 s until the TV no longer answers on the SDB port. After the key, the TV stays in standby while its services hold a standby lock. If the TV still answers at the end, tizenforge fails and shows the power state and the lock from the TV log. If the TV does not answer at the start, tizenforge presses no key.
-- `tizenforge power --root reboot` reboots the TV, waits for the new boot, and checks that the Home app runs.
+The TV has two Home settings. The Home button setting selects the app that the Home button opens, and only root can write it. The start setting selects the app that the TV opens at its start. It has three vconf keys, and the owner can write them over SSH (User) without root.
+
+- `tizenforge home` prints both settings. With `--json` or in a pipe, it prints the values of the TV. When TizenForge Startup is the Home app, it also prints `chosen`, the app that Startup opens.
+- `tizenforge home set <app>` changes both settings and needs root. `<app>` is a tool name, an app ID or `samsung`. When Startup is the Home app, the command changes `chosen`. `tizenforge home set --tv <app>` replaces Startup.
+- `tizenforge home set --boot <app>` changes only the start setting and needs no root. With `samsung`, the TV opens live TV at its start, which is the default of Samsung.
+- `tizenforge vconf get <key>...` prints the type and value of each key.
+- `tizenforge vconf set <type> <key> <value>...` writes one or more keys and reads them back. The types are `string`, `int`, `double` and `bool`.
+- `tizenforge power on` sends a Wake-on-LAN packet from the PC and waits for SDB. It needs no root. It uses `--mac`, then the neighbour table of the PC, then the last MAC address that it saved. If the TV is already on, tizenforge sends no packet. In standby the S90C ignores Wake-on-LAN while its network still answers. tizenforge then waits up to 1200 s until the network stops, and sends the packet after that. The network stopped after about 2 minutes in one measurement and after about 9 minutes in another.
+- `tizenforge power off` presses the power key of the TV and waits up to 600 s until the TV no longer answers on the SDB port. After the key, the TV stays in standby while its services hold a standby lock. If the TV still answers at the end, tizenforge fails and shows the power state and the lock from the TV log. If the TV does not answer at the start, tizenforge presses no key.
+- `tizenforge power reboot` reboots the TV, waits for the new boot, and checks that the Home app runs.
 
 ## Root requirements
 
@@ -22,23 +25,25 @@ Root commands and file transfers use SSH (Root) on port 22. tizenforge runs the 
 
 TizenForge Root runs a persistent root service and writes a status file with a heartbeat. `tizenforge check --root` reads this file and the boot hook over SSH (Root). A current heartbeat passes the root check. A stopped service gives a warning while the boot hook is present. The command also tests SSH (Root).
 
-The first root setup installs TizenForge Root, System, System (Root), Launcher, Python 3 and SSH (Root) over SDB. The host CLI writes a marker and starts the hidden owner app `<prefix>.root.bootstrap` over SDB. The app writes the boot hook through the SDB sync race and sets Startup as the boot Home app with the shared boot keys. It stages the chosen public keys in the SDK folder for SSH (Root). Then the TV must restart. After the restart the boot hook starts the root service, and Startup starts SSH (Root) and the other boot services. The second setup run sets the Home key, enables the autostart flags and copies the keys to the SSH packages. Setup uses the public keys in `~/.ssh` or `--ssh-key FILE`. Pair a device in the SSH app only to add another key.
+The first root setup installs TizenForge Root, System, System (Root), Launcher, Python 3 and SSH (Root) over SDB. The host CLI writes a marker and starts the hidden owner app `<prefix>.root.bootstrap` over SDB. The app writes the boot hook through the SDB sync race and sets Startup as the boot Home app with the shared boot keys. It stages the chosen public keys in the SDK folder for SSH (Root). Then the TV must restart, and setup waits for this. After the restart the boot hook starts the root service, and Startup starts SSH (Root) and the other boot services. The second part of setup sets the Home key, enables the autostart flags and copies the keys to the SSH packages. Setup uses the public keys in `~/.ssh` or `--ssh-key FILE`. Pair a device in the SSH app only to add another key.
 
-A command uses root only with `--root`. Without this flag, tizenforge uses only fixed SDB services: `appcmd`, `vd_appinstall`, `vd_appuninstall`, `sync` SEND, STAT and LIST, and status queries such as `getduid`. It does not use the patched appinstall command injection or the SDK user. The exceptions are `install`, which can ask in a terminal, and the teardown of a setup without root, which uses SSH (User) to reset the boot Home keys. The command `setup` uses root unless you give `--no-root`. The command `teardown` uses SSH (Root) when it works and SSH (User) for a setup without root. A command marked "SDB" needs only Developer Mode.
+The commands `exec`, `key`, `log`, `pull`, `push`, `screenshot`, `vconf`, `power off`, `power reboot` and `home set` always use root. The commands `status`, `home` and `uninstall` use root when the TV has it. The commands `install`, `run`, `check` and `report` use root only with `--root`. Without root, tizenforge uses only fixed SDB services: `appcmd`, `vd_appinstall`, `vd_appuninstall`, `sync` SEND, STAT and LIST, and status queries such as `getduid`. It does not use the patched appinstall command injection or the SDK user. The exceptions are `install`, which can ask in a terminal, and the start setting of Home, which `home`, `uninstall launcher` and `teardown` use over SSH (User). The command `setup` uses root unless you give `--no-root`. The command `teardown` uses SSH (Root) when it works and SSH (User) for a setup without root. A command marked "SDB" needs only Developer Mode.
 
 | Command | Access | Behavior |
 | --- | --- | --- |
 | `install` | SDB or Root | An APK, TPK or WGT installs with `vd_appinstall`. For an APK without `--root`, `sync` STAT and `appcmd:appinfo` show if the runtime and the app are on the TV. `--root` allows service startup flags and data folder preparation over SSH (Root), as [Root and autostart](run.md#root-and-autostart) describes. Reinstalling SSH (Root) starts its service with `appcmd` before it continues. |
-| `uninstall` | SDB or Root | tizenforge uses `appcmd:appinfo`, `shell:0 applist`, `sync` STAT and `vd_appuninstall`. `vd_appuninstall` does not know the apps that the root helpers of TizenForge System installed, so they need `--root` for `pkgcmd -u`. Firewall needs `--root`, because it can keep WiFi off at the start of the TV. System needs `--root` to restore the Home app. The Launcher does not: tizenforge resets the boot settings of the Home app over SSH (User), and the TV resets the Home button itself. |
+| `uninstall` | SDB or Root | tizenforge uses `appcmd:appinfo`, `shell:0 applist`, `sync` STAT and `vd_appuninstall`. `vd_appuninstall` does not know the apps that the root helpers of TizenForge System installed, so they need root for `pkgcmd -u`. Firewall needs root, because it can keep WiFi off at the start of the TV. System needs root to restore the Home app. The Launcher does not: tizenforge resets the boot settings of the Home app over SSH (User), and the TV resets the Home button itself. |
 | `run` | SDB or Root | Without `--root`, tizenforge installs an installed TPK and starts the app with SDB services. The log, exit code, keys, screenshots and stop need `--root`. |
-| `home get` | Root | tizenforge runs the Python 3 helper over SSH (Root) and reads the choice of Startup. |
+| `status` | SDB, SSH (User) or Root | tizenforge reads the installed tools and the Android apps. SSH and Python 3 add the Home settings, and root adds the versions and the firmware. |
+| `home` | SSH (User) or Root | tizenforge runs the Python 3 helper over SSH. |
+| `home set --boot` | SSH (User) or Root | The helper writes the three vconf keys of the start setting. |
 | `home set` | Root | tizenforge changes the Home app through the Python 3 helper over SSH (Root). It needs the `python3` package of TizenForge SSH. |
-| `power on` | None or Root | Without `--root`, tizenforge sends Wake-on-LAN when the TV does not answer. With `--root`, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers. |
+| `power on` | None or Root | tizenforge sends Wake-on-LAN when the TV does not answer. When the TV has root, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers. |
 | `check` | SDB and Root | Without `--root`, tizenforge checks the SDB services and installer. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
 | `setup` | Root, SDB or SSH (User) | A setup without root can install packages over SDB. Teardown resets the boot Home keys over SSH (User). Steps that read TV files need SSH (Root). |
-| `teardown` | Root, SDB or SSH (User) | This command has no `--root` flag. It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) to reset the boot Home keys. A full teardown or `--all` needs SSH (Root). |
+| `teardown` | Root, SDB or SSH (User) | It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) to reset the boot Home keys. A full teardown or `--all` needs SSH (Root). |
 | `exec`, `push`, `pull` | Root | tizenforge uses SSH (Root). `push` writes as root with the requested mode. |
 | `vconf` | Root | tizenforge reads and writes vconf keys through SSH (Root). |
 | `screenshot`, `key`, `log` | Root | tizenforge reads the screen and the logs, and writes the key events, through SSH (Root). |

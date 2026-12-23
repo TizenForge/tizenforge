@@ -10,7 +10,11 @@ use std::time::{Duration, Instant};
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
 pub fn color() -> bool {
-    std::io::stdout().is_terminal()
+    color_for(&std::io::stdout())
+}
+
+fn color_for(stream: &impl IsTerminal) -> bool {
+    stream.is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
         && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
 }
@@ -29,6 +33,15 @@ pub fn success() -> String {
 
 pub fn failure() -> String {
     paint(color(), 31, "✗")
+}
+
+pub fn warning() -> String {
+    paint(color(), 33, "!")
+}
+
+/// The start of the error line on standard error.
+pub fn error_label() -> String {
+    paint(color_for(&std::io::stderr()), 31, "error:")
 }
 
 pub fn interactive() -> bool {

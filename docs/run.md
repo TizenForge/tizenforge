@@ -2,9 +2,9 @@
 
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh-user` or `firewall`. The names are those of `tizenforge setup --with`. For `ssh`, it asks for `ssh-user` or `ssh-root`, and without a terminal it prints both commands and stops. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
-- `tizenforge install launcher` installs the Launcher without root. A change of the Home app needs `--root`. With `--root` in a terminal, it asks if the Launcher becomes your home screen. Without root it prints the command for this.
+- `tizenforge install launcher` installs the Launcher without root. A change of the Home button needs root. With `--root` in a terminal, it asks if the Launcher becomes your home screen. Without root it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
-- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, System and each app that TizenForge System installed on the TV with its root helpers need `--root`.
+- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, System and each app that TizenForge System installed on the TV with its root helpers need root, and tizenforge uses it when the TV has it.
   - Before the uninstall of the Launcher, tizenforge makes Samsung Home the Home app again when the Launcher is the Home app. Without root, it resets the boot settings over SSH (User), and the TV resets the Home button itself. When SSH (User) or its Python 3 is missing, tizenforge shows a warning and asks before the removal.
   - System stays while its app Startup is the Home app. Use `tizenforge teardown` for it.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
@@ -117,6 +117,6 @@ For a native app, the screenshot needs the crate `tizenforge-window`, because th
 
 For a web app, tizenforge captures the screen with `enlightenment_info -dump_screen`. If the compositor writes no file in 10 s, the list `screenshots` is empty.
 
-`tizenforge screenshot --root` takes a screenshot outside a run and changes no app. Without `--app`, it captures the screen with the compositor, so a GLES window can be black in the picture. With `--app <package>`, the running native app writes its own frame, as above. The default file is `~/.cache/tizenforge/screenshots/<time>.png`.
+`tizenforge screenshot` takes a screenshot outside a run and changes no app. Without `--app`, it captures the screen with the compositor, so a GLES window can be black in the picture. With `--app <package>`, the running native app writes its own frame, as above. The default file is `~/.cache/tizenforge/screenshots/<time>.png`.
 
-`tizenforge key --root <keys>` sends the keys of `--keys` outside a run, to the app that has the focus. It accepts the same keys, pauses and `screenshot`, and writes its screenshots to `~/.cache/tizenforge/key`.
+`tizenforge key <keys>` sends the keys of `--keys` outside a run, to the app that has the focus. It accepts the same keys, pauses and `screenshot`, and writes its screenshots to `~/.cache/tizenforge/key`.

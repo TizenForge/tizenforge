@@ -580,7 +580,7 @@ pub fn press_keys(host: &dyn Host, text: &str, out: &Path) -> Result<KeyResult> 
         return Err(Error::message("key needs at least one key"));
     }
     if !host.has_root()? {
-        return Err(Error::message("the keys need root"));
+        return Err(Error::message(format!("remote keys need root. {}", crate::hint::GET_ROOT)));
     }
     let mut result = KeyResult { keys: 0, screenshots: Vec::new() };
     let mut script: Vec<String> = Vec::new();

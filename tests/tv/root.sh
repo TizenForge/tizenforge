@@ -45,10 +45,10 @@ verify() {
     fi
     "$tizenforge" check --root "$TV_ADDRESS" | tee /tmp/tizenforge-root-check.txt | grep -q 'passed       Root' ||
         fail "tizenforge check --root failed"
-    TV_HOST=$TV_ADDRESS "$tizenforge" home get --root >/dev/null || fail "root command over SSH failed"
+    TV_HOST=$TV_ADDRESS "$tizenforge" home get >/dev/null || fail "root command over SSH failed"
     "$tizenforge" teardown "$TV_ADDRESS" --dry-run | tee /tmp/tizenforge-root-teardown-plan.txt |
-        grep -q 'restore the vendor boot hook of TizenForge Root' || fail "teardown plan restores no vendor hook"
-    grep -q 'uninstall io.github.tizenforge.root' /tmp/tizenforge-root-teardown-plan.txt || fail "teardown plan removes no Root package"
+        grep -q 'the boot script of the TV' || fail "teardown plan restores no vendor hook"
+    grep -q -- '- TizenForge Root ' /tmp/tizenforge-root-teardown-plan.txt || fail "teardown plan removes no Root package"
     echo "root onion verify passed"
 }
 
@@ -64,8 +64,9 @@ full() {
     "$tizenforge" teardown "$TV_ADDRESS" --yes
     echo "First run installs TizenForge Root and writes the boot hook"
     setup_args
-    "$tizenforge" "${setup_cmd[@]}" 2>&1 | tee /tmp/tizenforge-root-first.txt || true
-    grep -q 'The TV must restart once to finish root setup' /tmp/tizenforge-root-first.txt || fail "first run did not ask for a restart"
+    # Without a terminal on its input, setup ends before the restart.
+    "$tizenforge" "${setup_cmd[@]}" 2>&1 < /dev/null | tee /tmp/tizenforge-root-first.txt || true
+    grep -q 'Restart the TV now' /tmp/tizenforge-root-first.txt || fail "first run did not ask for a restart"
     echo "Restart the TV now. After it starts, run: $0 after-restart"
 }
 
@@ -74,7 +75,7 @@ after_restart() {
     setup_args
     "$tizenforge" "${setup_cmd[@]}"
     echo "Setup finished; reboot the TV to verify persistence"
-    TV_HOST=$TV_ADDRESS "$tizenforge" power --root reboot
+    TV_HOST=$TV_ADDRESS "$tizenforge" power reboot
     sleep 30
     "$0" verify
     echo "Vendor hook restore and teardown"

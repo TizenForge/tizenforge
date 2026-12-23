@@ -20,6 +20,7 @@ workspace = true
 
 [dependencies]
 clap.workspace = true
+clap_complete.workspace = true
 crc32fast.workspace = true
 dotenvy.workspace = true
 flate2.workspace = true

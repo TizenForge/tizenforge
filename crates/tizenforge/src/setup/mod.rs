@@ -34,7 +34,7 @@ pub(super) const PYTHON3_ID: &str = "io.github.tizenforge.sshd.tools.python3";
 /// Makes the check of one step fail, to test the failure path. Only for tests.
 const FAIL_VARIABLE: &str = "TIZENFORGE_SETUP_FAIL";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum OnFailure {
     Ask,
     Continue,
@@ -42,17 +42,22 @@ pub enum OnFailure {
     Rollback,
 }
 
-impl std::str::FromStr for OnFailure {
-    type Err = String;
-    fn from_str(value: &str) -> std::result::Result<OnFailure, String> {
-        match value {
-            "ask" => Ok(OnFailure::Ask),
-            "continue" => Ok(OnFailure::Continue),
-            "stop" => Ok(OnFailure::Stop),
-            "rollback" => Ok(OnFailure::Rollback),
-            _ => Err(format!("{value} is not ask, continue, stop or rollback")),
-        }
-    }
+/// The progress of setup in the record of this PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SetupState {
+    None,
+    Unfinished,
+    Complete,
+}
+
+pub fn state(address: &str) -> Result<SetupState> {
+    let record = Record::load(address)?.unwrap_or_default();
+    Ok(match (has_setup(&record), complete(&record)) {
+        (false, _) => SetupState::None,
+        (true, false) => SetupState::Unfinished,
+        (true, true) => SetupState::Complete,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -755,7 +760,7 @@ pub fn ssh(host: &str, selection: Option<Login>, args: &[String]) -> Result<i32>
     let Some(login) = candidates.iter().find(|login| answers(login)) else {
         return Err(Error::message(match selection {
             Some(Login { port: 22, .. }) => {
-                format!("port 22 of {host} does not answer; install SSH (Root) with `tizenforge install --root ssh-root`")
+                format!("port 22 of {host} does not answer; set up root with `tizenforge setup`")
             }
             Some(Login { port, .. }) => format!(
                 "port {port} of {host} does not answer; open the app SSH (User) on the TV, or install it with `tizenforge install ssh-user`"
@@ -1028,10 +1033,7 @@ impl Run<'_> {
                     return Ok(Outcome::Done);
                 }
                 Err(Error::RestartNeeded(_)) => {
-                    println!("  {} The TV must restart once to finish root setup.", ui::success());
-                    println!();
-                    println!("  1. Restart the TV: hold the power button of the remote until the logo shows. Standby is not a restart.");
-                    println!("  2. Run tizenforge setup again with the same options.");
+                    println!("  {} The boot hook is ready. The TV must restart once to finish root setup.", ui::success());
                     return Ok(Outcome::RestartNeeded);
                 }
                 Err(error) => error,
@@ -1086,13 +1088,19 @@ fn next_steps(optional: &[String], root: bool) -> Vec<String> {
     } else {
         "Install an Android app:  tizenforge install app.apk (this also installs the Android runtime)".into()
     });
-    lines.extend(manifest().packages.iter().filter(|package| package.ssh().is_some() && has(&package.name)).map(pairing));
+    if has("ssh-root") {
+        lines.push("Open a root shell:       tizenforge ssh --root".into());
+    }
+    if has("ssh-user") {
+        lines.push("Open a shell:            tizenforge ssh --user".into());
+    }
+    lines.push("See what is installed:   tizenforge status".into());
     lines.push(if root {
-        "Add a tool:              tizenforge setup --with firewall".into()
+        "Add a tool:              tizenforge setup".into()
     } else {
-        "Add a tool:              tizenforge setup --no-root --with ssh-user".into()
+        "Add a tool:              tizenforge setup --no-root".into()
     });
-    lines.push("Undo the setup:          tizenforge teardown".into());
+    lines.push("Remove TizenForge:       tizenforge teardown".into());
     lines
 }
 
@@ -1106,22 +1114,29 @@ fn bootstrap_steps() -> Vec<Step> {
     steps
 }
 
-fn bootstrap(user: &Session, address: String, options: &Options, record: Record) -> Result<i32> {
+fn bootstrap(user: &Session, address: String, options: &Options, record: Record) -> Result<Ended> {
     let steps = bootstrap_steps();
+    // All questions come before the restart, so that setup can continue alone after it.
+    let optional = select_optional(options, &record, true)?;
     println!();
-    println!("Root is not set up yet. Setup installs TizenForge Root, System and the Launcher over SDB,");
-    println!("makes Startup the boot Home app, and writes the boot hook. The TV then restarts once.");
-    println!("After the restart Startup starts the root services by themselves.");
+    println!("Root is not set up yet, so setup has two parts with one restart of the TV between them.");
     println!();
-    println!("Setup will do these steps:");
-    print_plan(&steps, &record, Some(&options.sources));
+    println!("Before the restart:");
+    print_plan(&steps, &record, None);
+    println!();
+    println!("After the restart:");
+    let later: Vec<Step> = plan(&optional, options.ssh_keys.is_some(), true).into_iter().filter(|step| !steps.contains(step)).collect();
+    print_plan(&later, &record, None);
+    println!();
     if interactive() && !options.yes && !yes_no("Start now?", true)? {
         println!("Setup installed nothing. To start again, run `tizenforge setup`.");
-        return Ok(1);
+        return Ok(Ended::Code(1));
     }
+    let restart = address.clone();
     let mut run =
         Run { host: user, root: false, bootstrap: true, force_samsung_home: false, address, options, record, deferred: Vec::new() };
     run.record.no_root = false;
+    run.record.optional = optional;
     run.save()?;
     for (number, step) in steps.iter().copied().enumerate() {
         println!();
@@ -1133,21 +1148,119 @@ fn bootstrap(user: &Session, address: String, options: &Options, record: Record)
                 println!(
                     "The packages are installed, but root setup did not finish. Run `tizenforge setup` again to retry root, or `tizenforge setup --no-root` to use the TV without root."
                 );
-                return Ok(1);
+                return Ok(Ended::Code(1));
             }
             Outcome::Done | Outcome::Accepted => {}
-            Outcome::RestartNeeded => return Ok(0),
-            Outcome::Ended => return Ok(1),
+            Outcome::RestartNeeded => return Ok(Ended::Restart(restart)),
+            Outcome::Ended => return Ok(Ended::Code(1)),
         }
     }
-    // Root was ready without a restart, which only a repeated run reaches. The next run finishes.
-    println!();
-    println!("{} Root works. Run `tizenforge setup` again to install the tools and set the home screen.", ui::success());
-    Ok(0)
+    // Root was ready without a restart, which only a repeated run reaches.
+    Ok(Ended::RootReady(restart))
 }
 
-/// Runs the setup. Returns the exit code.
+/// How one part of setup ended.
+enum Ended {
+    Code(i32),
+    /// The TV at this address must restart before the next part.
+    Restart(String),
+    /// Root works, and the next part can start now.
+    RootReady(String),
+}
+
+const RESTART_STEPS: &str = "Hold the power button of the remote until the logo shows. Standby is not a restart.";
+/// The time for the user to restart the TV.
+const RESTART_WAIT: Duration = Duration::from_secs(30 * 60);
+/// The time from the first answer of the TV until Startup starts SSH (Root).
+const BOOT_WAIT: Duration = Duration::from_secs(4 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Port {
+    Open,
+    /// The TV is on, and nothing listens on the port.
+    Closed,
+    Silent,
+}
+
+/// Tests port 22 and not SDB, because the TV accepts one SDB connection and its own apps need it at the boot.
+fn ssh_port(address: &str) -> Port {
+    let Some(target) = (address, manifest::ROOT.port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()) else {
+        return Port::Silent;
+    };
+    match TcpStream::connect_timeout(&target, Duration::from_secs(2)) {
+        Ok(_) => Port::Open,
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Port::Closed,
+        Err(_) => Port::Silent,
+    }
+}
+
+/// Waits until the TV goes away and SSH (Root) answers after that.
+fn wait_restart(mut elapsed: impl FnMut() -> Duration, mut sleep: impl FnMut(Duration), mut port: impl FnMut() -> Port) -> Result<()> {
+    // One missed answer can be a Wi-Fi gap.
+    let mut silent = 0;
+    while silent < 3 {
+        if elapsed() > RESTART_WAIT {
+            return Err(Error::message("the TV did not restart. Restart it, then run `tizenforge setup` again"));
+        }
+        silent = if port() == Port::Silent { silent + 1 } else { 0 };
+        sleep(Duration::from_secs(1));
+    }
+    println!("  The TV is off. Waiting for its start…");
+    let mut back = None;
+    loop {
+        match port() {
+            Port::Open => return Ok(()),
+            Port::Closed if back.is_none() => {
+                println!("  The TV is on again. Waiting for SSH (Root)…");
+                back = Some(elapsed());
+            }
+            _ => {}
+        }
+        let now = elapsed();
+        if back.is_some_and(|back| now > back + BOOT_WAIT) {
+            return Err(Error::message(format!(
+                "SSH (Root) did not start after the restart. If the TV was only in standby, restart it. {RESTART_STEPS} Then run `tizenforge setup` again"
+            )));
+        }
+        if now > RESTART_WAIT {
+            return Err(Error::message("the TV did not start again. Turn it on, then run `tizenforge setup` again"));
+        }
+        sleep(Duration::from_secs(2));
+    }
+}
+
+/// Runs the setup. In a terminal it waits for the restart of the TV and continues. Returns the exit code.
 pub fn setup(address: String, options: &Options) -> Result<i32> {
+    let mut address = address;
+    let mut continued = false;
+    loop {
+        address = match setup_part(address, options, continued)? {
+            Ended::Code(code) => return Ok(code),
+            Ended::RootReady(_) | Ended::Restart(_) if continued => {
+                return Err(Error::message("root does not work after the restart. Send us the file of `tizenforge report`"));
+            }
+            Ended::RootReady(address) => address,
+            Ended::Restart(address) => {
+                println!();
+                println!("Restart the TV now. {RESTART_STEPS}");
+                if !interactive() {
+                    println!("Then run the same command again to finish the setup.");
+                    return Ok(0);
+                }
+                println!("Setup continues after the restart. If you stop it here, run `tizenforge setup` later.");
+                let started = Instant::now();
+                wait_restart(|| started.elapsed(), std::thread::sleep, || ssh_port(&address))?;
+                println!("  {} The TV restarted", ui::success());
+                println!();
+                address
+            }
+        };
+        continued = true;
+    }
+}
+
+/// `continued` is true when the user already confirmed the plan in this run.
+fn setup_part(address: String, options: &Options, continued: bool) -> Result<Ended> {
     if options.dry_run {
         let record = Record::load(&address)?.unwrap_or_default();
         let steps = plan(&select_optional(options, &record, !options.no_root)?, options.ssh_keys.is_some(), !options.no_root);
@@ -1162,7 +1275,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         println!();
         println!("To start, run the same command without --dry-run.");
         println!("Setup saves its progress in {}", record::path(&address).display());
-        return Ok(0);
+        return Ok(Ended::Code(0));
     }
     if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
         return Err(Error::message(format!("the key file {} does not exist", missing.display())));
@@ -1192,6 +1305,11 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     // and the next run of setup finishes the root-only work.
     if root && !session.has_root()? {
         if !crate::bootstrap::root_service_active(&user)? {
+            if continued {
+                return Err(Error::message(format!(
+                    "the root service did not start after the restart. If the TV was only in standby, restart it. {RESTART_STEPS} Then run `tizenforge setup` again"
+                )));
+            }
             return bootstrap(&user, address, options, record);
         }
         // The boot hook is installed and the root service runs. Wait for SSH (Root), which Startup starts.
@@ -1215,8 +1333,8 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     let first: &[Step] = if root { &[Step::Info, Step::Root] } else { &[Step::Info] };
     for step in first.iter().copied() {
         match run.execute(step)? {
-            Outcome::Ended => return Ok(1),
-            Outcome::RestartNeeded => return Ok(0),
+            Outcome::Ended => return Ok(Ended::Code(1)),
+            Outcome::RestartNeeded => return Ok(Ended::Restart(run.address)),
             Outcome::Accepted if step == Step::Root => {
                 run.host = &user;
                 run.root = false;
@@ -1239,9 +1357,9 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     println!("Setup will do these steps:");
     print_plan(&steps, &run.record, None);
     let changes = steps.iter().any(|step| run.record.last(&step.id()).is_none_or(|entry| entry.state != State::Done));
-    if changes && interactive() && !options.yes && !yes_no("Start now?", true)? {
+    if changes && !continued && interactive() && !options.yes && !yes_no("Start now?", true)? {
         println!("Setup installed nothing. To start again, run `tizenforge setup`.");
-        return Ok(1);
+        return Ok(Ended::Code(1));
     }
     run.record.optional = optional;
     run.record.no_root = !run.root;
@@ -1264,8 +1382,8 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         match run.execute(step)? {
             Outcome::Done => {}
             Outcome::Accepted => accepted.push(step.title()),
-            Outcome::RestartNeeded => return Ok(0),
-            Outcome::Ended => return Ok(1),
+            Outcome::RestartNeeded => return Ok(Ended::Restart(run.address)),
+            Outcome::Ended => return Ok(Ended::Code(1)),
         }
     }
     println!();
@@ -1276,7 +1394,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         }
         println!("To try them again, run `tizenforge setup`.");
         print_report_hint();
-        return Ok(1);
+        return Ok(Ended::Code(1));
     }
     println!("{} TizenForge is ready. The setup took {}.", ui::success(), ui::duration(started.elapsed()));
     println!();
@@ -1284,7 +1402,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     for line in next_steps(&run.record.optional, run.root) {
         println!("  {line}");
     }
-    Ok(0)
+    Ok(Ended::Code(0))
 }
 
 fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
@@ -1383,8 +1501,9 @@ mod tests {
 
     #[test]
     fn the_failure_choices_parse() {
-        assert_eq!("rollback".parse::<OnFailure>().unwrap(), OnFailure::Rollback);
-        assert!("later".parse::<OnFailure>().is_err());
+        let parse = |text: &str| <OnFailure as clap::ValueEnum>::from_str(text, false);
+        assert_eq!(parse("rollback").unwrap(), OnFailure::Rollback);
+        assert!(parse("later").is_err());
     }
 
     #[test]
@@ -1472,6 +1591,31 @@ mod tests {
         let ids: Vec<String> = bootstrap_steps().iter().map(Step::id).collect();
         assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "python3", "ssh-root", "root"]);
         assert!(!ids.iter().any(|id| id == "home"), "{ids:?}");
+    }
+
+    /// Runs the wait with one port state for each poll. The last state repeats.
+    fn restart(ports: &[Port]) -> Result<()> {
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let mut polls = ports.iter().copied();
+        let mut last = Port::Silent;
+        wait_restart(
+            || clock.get(),
+            |time| clock.set(clock.get() + time),
+            || {
+                last = polls.next().unwrap_or(last);
+                last
+            },
+        )
+    }
+
+    #[test]
+    fn setup_continues_only_after_a_restart() {
+        use Port::{Closed, Open, Silent};
+        assert!(restart(&[Closed, Silent, Closed, Silent, Silent, Silent, Silent, Closed, Open]).is_ok());
+        assert!(restart(&[Open, Silent, Silent, Silent, Open]).is_ok(), "an SSH server from before the restart does not count");
+        assert!(restart(&[Closed]).unwrap_err().to_string().contains("did not restart"));
+        assert!(restart(&[Silent]).unwrap_err().to_string().contains("did not start again"));
+        assert!(restart(&[Silent, Silent, Silent, Closed]).unwrap_err().to_string().contains("only in standby"));
     }
 
     #[test]

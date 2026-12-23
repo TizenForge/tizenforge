@@ -2,6 +2,9 @@
 
 use crate::session::quote;
 
+/// The end of an error of a command that found no root access.
+pub const GET_ROOT: &str = "Set up root with:\n  tizenforge setup";
+
 /// The present command with more arguments directly after the name of the command.
 pub fn again(more: &[&str]) -> String {
     with_arguments(std::env::args().skip(1), more)

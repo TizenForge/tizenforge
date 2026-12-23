@@ -503,8 +503,8 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
     if package == FIREWALL {
         if !root {
             return Err(Error::message(format!(
-                "The uninstall of TizenForge Firewall needs root, because Firewall can keep WiFi off at the start of the TV and only root can turn it on again:\n  {}",
-                again(&["--root"])
+                "The uninstall of TizenForge Firewall needs root, because Firewall can keep WiFi off at the start of the TV and only root can turn it on again. {}",
+                crate::hint::GET_ROOT
             )));
         }
         host.run(&release_wifi_script(), 30, false)?;
@@ -532,7 +532,7 @@ fn remove_package(host: &dyn Host, package: &str, root: bool) -> Result<String> 
         return Err(Error::message(format!("{error}. Similar packages on the TV:\n  {}", similar.join("\n  "))));
     }
     if !root {
-        return Err(Error::message(format!("{error}\nTizenForge can remove this package with root:\n  {}", again(&["--root"]))));
+        return Err(Error::message(format!("{error}\nTizenForge can remove this package with root. {}", crate::hint::GET_ROOT)));
     }
     let out = host.run(&format!("/usr/bin/pkgcmd -u -n {} < /dev/null 2>&1", q(package)), 330, false)?;
     if pkgmgr_has(host, package)? {

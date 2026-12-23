@@ -55,31 +55,33 @@ pub fn name(id: &str) -> String {
     manifest::manifest().packages.iter().find(|p| p.id == id).map_or_else(|| line(id), |p| p.title.clone())
 }
 
-pub fn home(state: &Value, set: bool) -> String {
-    let home = state["home"].as_str().unwrap_or_default();
-    if home.is_empty() {
-        return "The TV did not report a Home app.".into();
-    }
-    let startup = home.ends_with(".startup");
-    let chosen = state["chosen"].as_str().filter(|s| !s.is_empty());
-    let label = match (startup, chosen) {
+/// What the Home button opens, or `None` when the TV does not tell it.
+pub fn home_label(state: &Value) -> Option<String> {
+    let home = state["home"].as_str().filter(|home| !home.is_empty())?;
+    Some(match (home.ends_with(".startup"), state["chosen"].as_str().filter(|id| !id.is_empty())) {
         (true, Some(id)) => format!("{} (via Startup)", name(id)),
         (true, None) => "Startup".into(),
         _ => name(home),
-    };
-    if set {
-        return format!("{} Home now opens {label}.", ui::success());
+    })
+}
+
+/// What the TV opens at its start. Without the automatic start of Home, the TV opens live TV.
+pub fn boot_label(state: &Value) -> Option<String> {
+    match state["autostart"].as_i64()? {
+        0 => Some("Live TV, the Samsung default".into()),
+        _ => state["home_appid"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(|id| if id.ends_with(".startup") { "Startup".into() } else { name(id) }),
     }
-    let mut text = format!("Home opens {label}.");
-    if startup && chosen.is_none() {
-        text.push_str("\n  Startup did not report which app it opens.");
-    }
-    if label != home {
-        text.push_str(&format!("\n  Home app ID: {}", line(home)));
-    }
-    if let Some(id) = chosen {
-        text.push_str(&format!("\n  Selected app ID: {}", line(id)));
-    }
+}
+
+pub fn home(state: &Value, set: bool) -> String {
+    let unknown = || "unknown".to_string();
+    let mut text = if set { format!("{} Home changed\n", ui::success()) } else { String::new() };
+    let indent = if set { "  " } else { "" };
+    text.push_str(&format!("{indent}Home button  {}\n", home_label(state).unwrap_or_else(unknown)));
+    text.push_str(&format!("{indent}TV start     {}", boot_label(state).unwrap_or_else(unknown)));
     text
 }
 
@@ -130,14 +132,16 @@ mod tests {
     }
 
     #[test]
-    fn home_names_the_app_that_the_button_opens() {
-        assert_eq!(home(&json!({"home": SAMSUNG_HOME}), false), format!("Home opens Samsung Home.\n  Home app ID: {SAMSUNG_HOME}"));
+    fn home_shows_the_button_and_the_start_of_the_tv() {
+        let samsung = json!({"home": SAMSUNG_HOME, "home_appid": SAMSUNG_HOME, "autostart": 0});
+        assert_eq!(home(&samsung, false), "Home button  Samsung Home\nTV start     Live TV, the Samsung default");
         let startup = "io.github.tizenforge.system.startup";
-        let chosen = json!({"home": startup, "chosen": "io.github.tizenforge.launcher"});
-        assert!(home(&chosen, false).starts_with("Home opens TizenForge Launcher (via Startup).\n"));
-        assert!(home(&chosen, true).ends_with(" Home now opens TizenForge Launcher (via Startup)."));
-        assert!(home(&json!({"home": startup, "chosen": null}), false).contains("did not report which app"));
-        assert!(home(&json!({}), false).contains("did not report a Home app"));
+        let launcher = "io.github.tizenforge.launcher";
+        let chosen = json!({"home": startup, "chosen": launcher, "home_appid": startup, "autostart": 1});
+        assert_eq!(home(&chosen, false), "Home button  TizenForge Launcher (via Startup)\nTV start     Startup");
+        let boot = json!({"home": SAMSUNG_HOME, "home_appid": launcher, "autostart": 1});
+        assert!(home(&boot, true).ends_with(" Home changed\n  Home button  Samsung Home\n  TV start     TizenForge Launcher"));
+        assert_eq!(home(&json!({}), false), "Home button  unknown\nTV start     unknown");
     }
 
     #[test]

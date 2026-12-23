@@ -2,36 +2,44 @@ TizenForge {version}  ·  Samsung TVs with Tizen
 
 {usage-heading} {usage}
 
-Your first Android app
+Start here
   tizenforge check              Test your TV without installing anything
-  tizenforge install app.apk    Add an app and keep Samsung Home
+  tizenforge install app.apk    Add an Android app and keep Samsung Home
+  tizenforge setup              Set up Launcher, services and root
+
+Your TV
+  status       Show what is installed, your Home app and the root access
+  check        Test if your TV works with TizenForge
+  setup        Set up Launcher and services, or add tools later
+  teardown     Remove TizenForge and restore Samsung Home
 
 Apps and Home
-  install      Install a file or a tool such as Launcher
+  install      Install an app file or a tool such as launcher
   uninstall    Remove an app or a tool
-  home         See or change what opens when you press Home
-  run          Build and start an app
+  home         Show or change the Home button (root) and the TV start app
 
-Setup and support
-  check        Test compatibility. Add --root to check root access
-  setup        Set up Launcher and services
-  teardown     Remove TizenForge and restore Samsung Home
-  report       Save a diagnostic report for an issue
+Remote control
+  power        Wake the TV with Wake-on-LAN. Turn off or reboot (root)
+  key          Send remote keys (root)
+  screenshot   Capture the screen (root)
 
-TV controls
-  power        Turn on the TV. Standby and restart need root
-  key          Send remote keys (needs root)
-  screenshot   Capture the screen (needs root)
-  ssh          Open a shell on the TV with TizenForge SSH
+Shell and files
+  ssh          Open a shell on the TV
+  exec         Run one shell command (root)
+  push         Copy files to the TV (root)
+  pull         Copy a file from the TV (root)
 
-Developer tools
-  log          Read app or system logs (needs root)
-  exec         Run a shell command (needs root)
-  push         Copy files to the TV (needs root)
-  pull         Copy a file from the TV (needs root)
-  vconf        Read or change TV settings (needs root)
+Development
+  run          Build, install and start an app
+  log          Read app or system logs (root)
+  vconf        Read or change TV settings (root)
   lock         Reserve the TV while a command runs
+
+Help
+  report       Save a diagnostic report for an issue
+  completions  Print the completion script for your shell
 
 {options}
 
+The commands with (root) need SSH (Root), which 'tizenforge setup' installs.
 For command help, try 'tizenforge help install'.

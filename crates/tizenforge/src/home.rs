@@ -1,5 +1,4 @@
 use crate::error::{Error, Result};
-use crate::hint::again;
 use crate::install::Confirm;
 use crate::paths::{APPS_RW, HOME_HELPER_DIR, ROOT_HELPER_DIR};
 use crate::session::{Host, quote as q};
@@ -334,8 +333,8 @@ pub fn choose(host: &dyn Host, state: &Value, target: &str) -> Result<Option<Val
     };
     if !host.has_root()? {
         return Err(Error::message(format!(
-            "Startup is the Home app of the TV. A change of the app that it opens needs root:\n  {}",
-            again(&["--root"])
+            "Startup is the Home app of the TV. A change of the app that it opens needs root. {}",
+            crate::hint::GET_ROOT
         )));
     }
     let package = system_of(&startup);
@@ -353,7 +352,7 @@ pub fn choose(host: &dyn Host, state: &Value, target: &str) -> Result<Option<Val
 /// After an install, offers the app as the Home app. A change of the Home app needs root.
 /// `ask` is `None` without a terminal.
 pub fn offer(host: &dyn Host, app: &str, title: &str, ask: Option<Confirm>) -> Result<()> {
-    let command = format!("tizenforge home set --root {app}");
+    let command = format!("tizenforge home set {app}");
     if !host.has_root()? {
         eprintln!("To use {title} as your home screen:\n  {command}");
         return Ok(());
@@ -373,7 +372,7 @@ pub fn offer(host: &dyn Host, app: &str, title: &str, ask: Option<Confirm>) -> R
     if choose(host, &state, app)?.is_none() {
         home_control(host, &["set", app])?;
     }
-    eprintln!("Home now opens {title}. To go back:\n  tizenforge home set --root {}", crate::setup::SAMSUNG_HOME);
+    eprintln!("Home now opens {title}. To go back:\n  tizenforge home set samsung");
     Ok(())
 }
 

@@ -304,6 +304,15 @@ impl Host for UserSession {
         Ok(false)
     }
 
+    // SDB needs one connection for all paths, and SSH needs one login for each.
+    fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+        root::sdk_exist_many(&self.host, paths)
+    }
+
+    fn list(&self, folder: &str) -> Result<Vec<String>> {
+        root::sdk_list(&self.host, folder)
+    }
+
     fn reachable(&self, timeout: u64) -> bool {
         root::reachable(&self.host, timeout)
     }
@@ -334,6 +343,10 @@ pub trait Host {
     /// Returns whether each path exists on the TV.
     fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
         paths.iter().map(|path| self.exists(path)).collect()
+    }
+    /// Returns the names in a TV folder.
+    fn list(&self, folder: &str) -> Result<Vec<String>> {
+        Ok(self.read(&format!("ls -A {}", quote(folder)))?.lines().map(str::to_string).collect())
     }
     /// Returns whether the TV accepts a TV session connection.
     fn reachable(&self, timeout: u64) -> bool;
@@ -370,6 +383,10 @@ impl Host for Session {
 
     fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
         Session::exist_many(self, paths)
+    }
+
+    fn list(&self, folder: &str) -> Result<Vec<String>> {
+        root::sdk_list(&self.host, folder)
     }
 
     fn reachable(&self, timeout: u64) -> bool {

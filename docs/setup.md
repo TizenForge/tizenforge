@@ -26,9 +26,9 @@ Without an address, tizenforge uses `TV_HOST`, then the address that setup saved
 
 Setup has three parts:
 
-1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root`). The first run installs TizenForge Root, System, System (Root), Launcher, Python 3 and SSH (Root) over SDB. The hidden owner app writes the boot hook and sets Startup as the boot Home app. Then the TV restarts once. After the restart Startup starts SSH (Root), System (Root) and the other boot services, and the second run finishes root setup. Setup copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix. Then you can try again or type another address. See [Connection problems](#connection-problems).
+1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root`). The first run installs TizenForge Root, System, System (Root), Launcher, Python 3 and SSH (Root) over SDB. The hidden owner app writes the boot hook and sets Startup as the boot Home app. Then you must restart the TV once. In a terminal, setup waits for the restart and continues by itself. It tests port 22 to see that the TV goes off and that SSH (Root) starts. Without a terminal, setup ends before the restart, and you run the same command again. After the restart Startup starts SSH (Root), System (Root) and the other boot services, and setup finishes root setup. Setup copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix. Then you can try again or type another address. See [Connection problems](#connection-problems).
    Before it uses root, setup does the SDB checks of `tizenforge check`: the SDB services and the installer. It installs nothing. When SSH (Root) works, `tizenforge check --root` tests the full list over SSH. An unknown firmware, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
-2. It asks for the optional packages. Then it shows all steps and asks before it starts.
+2. It asks for the optional packages. Then it shows all steps and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
 3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
 
 The third part has these steps, in this order:
@@ -71,6 +71,14 @@ This setup never uses root. It installs System and Launcher and offers only the 
 - `--ssh-key FILE` works without root for SSH (User). Setup stages the key in the SDK folder and starts the SSH (User) service.
 - The setup record keeps this choice, so `tizenforge teardown` also works without root. Without root, the teardown resets the boot Home keys over SSH (User), so it needs the `ssh-user` package and your SSH key. Only root can change another Home key target.
 - A later `tizenforge setup` with root adds `system-root` and changes the Home app.
+
+## See the state of the TV
+
+```sh
+tizenforge status
+```
+
+`tizenforge status` shows the TV, the root access, both [Home settings](tv-access.md#home-app-vconf-and-power), the progress of setup, the installed tools and the Android apps. It changes nothing.
 
 ## Checks
 
@@ -124,6 +132,8 @@ With root, the teardown does these steps:
 5. It stops the TizenForge processes that remain.
 6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge` when System is removed. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Run `install-keys.sh` again after a new setup.
 7. It restores the vendor boot hook of TizenForge Root before it removes the root package. It removes SSH (Root) last so that the connection ends with the teardown.
+
+The preview has the groups removed, restored and kept, and the Android apps. `--dry-run` also names the files that go. When the TV has no TizenForge package, the teardown says so and ends.
 
 After the teardown, tizenforge checks the TV: the Home app must be the target Home app, and no removed package, firewall chain, copy of the remote controls, process or staging folder must remain. It prints each change that it could not undo. A restart of the TV removes the firewall rules and the copies of the remote controls that remain. The teardown deletes the setup record of the TV on the PC.
 

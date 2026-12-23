@@ -3,7 +3,6 @@ pub(crate) mod output;
 use crate::apk;
 use crate::app;
 use crate::error::{Error, Result};
-use crate::hint::again;
 use crate::home::{add_choice, choose, home_control};
 use crate::install;
 use crate::logs;
@@ -14,7 +13,8 @@ use crate::setup::manifest::{self, Package};
 use crate::setup::source::Sources;
 use crate::validate::validate_id;
 use crate::vconf;
-use clap::{Parser, Subcommand};
+use clap::builder::styling::{AnsiColor, Styles};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use output::Output;
 use serde::Serialize;
 use serde_json::json;
@@ -22,15 +22,25 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::OnceLock;
+
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default());
 
 #[derive(Parser, Debug)]
-#[command(name = "tizenforge", version, help_template = include_str!("cli/help.txt"))]
+#[command(name = "tizenforge", version, styles = STYLES)]
 pub struct Args {
+    /// TV address. Defaults to TV_HOST or the saved one
+    #[arg(long, global = true, value_name = "ADDRESS", help_heading = "Global options")]
+    pub host: Option<String>,
     #[command(subcommand)]
     pub command: Commands,
 }
 
-/// The commands without this flag use only SDB. Root operations use SSH (Root) on port 22.
+/// For the commands that work with and without root. The commands that always need root have no flag.
 #[derive(clap::Args, Debug)]
 pub struct Root {
     /// Allow full TV access through SSH (Root)
@@ -57,7 +67,7 @@ pub enum Commands {
         #[arg(long, value_delimiter = ',', value_name = "TOOLS")]
         with: Option<Vec<String>>,
         /// ask, continue, stop or rollback
-        #[arg(long, default_value = "ask", help_heading = "Automation", value_name = "ACTION")]
+        #[arg(long, value_enum, hide_possible_values = true, default_value = "ask", help_heading = "Automation", value_name = "ACTION")]
         on_failure: crate::setup::OnFailure,
         /// Skip confirmation. Use --with for optional tools
         #[arg(long, short = 'y', help_heading = "Automation")]
@@ -94,6 +104,11 @@ pub enum Commands {
         /// Skip confirmation
         #[arg(long, short = 'y', help_heading = "Automation")]
         yes: bool,
+    },
+    /// Show what is installed on the TV, your Home app and the root access.
+    Status {
+        #[command(flatten)]
+        output: Output,
     },
     /// Test the TV without installing anything. Add --root to test root access.
     #[command(after_help = "Enable Developer Mode on the TV and restart it first.\n\n  tizenforge check\n  tizenforge check 192.0.2.50")]
@@ -144,15 +159,13 @@ pub enum Commands {
         #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL, help_heading = "Developer options", hide_default_value = true, hide_env_values = true)]
         atl: String,
     },
-    /// Remove a package and its data. Some packages need root.
+    /// Remove a package and its data. Uses root when the TV has it.
     #[command(after_help = "Examples:\n  tizenforge uninstall ssh\n  tizenforge uninstall org.smarttube.stable")]
     Uninstall {
         #[command(flatten)]
         output: Output,
         /// A tool name such as ssh, or a package ID
         package: String,
-        #[command(flatten)]
-        root: Root,
     },
     /// Build and start an app. Logs, exit codes, keys and screenshots need root.
     #[command(
@@ -198,8 +211,6 @@ pub enum Commands {
     },
     /// Read app or system logs. Needs root.
     Log {
-        #[command(flatten)]
-        root: Root,
         /// Tool name or package ID. With --dlog, its arguments
         #[arg(value_name = "APP")]
         args: Vec<String>,
@@ -220,8 +231,6 @@ pub enum Commands {
     Key {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         /// Keys, pauses and screenshots separated by commas
         keys: String,
         /// Save screenshots here
@@ -232,8 +241,6 @@ pub enum Commands {
     Screenshot {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         /// Output PNG. Defaults to the screenshot cache
         file: Option<String>,
         /// Capture a native app by ID, including GL windows
@@ -242,8 +249,6 @@ pub enum Commands {
     },
     /// Run one shell command on the TV. Needs root.
     Exec {
-        #[command(flatten)]
-        root: Root,
         /// The shell command
         script: String,
     },
@@ -251,8 +256,6 @@ pub enum Commands {
     Push {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         #[arg(required = true, num_args = 2.., value_name = "FILES... FOLDER")]
         args: Vec<String>,
     },
@@ -260,8 +263,6 @@ pub enum Commands {
     Pull {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         /// The path of the file on the TV
         remote: String,
         /// The local path for the copy
@@ -286,19 +287,20 @@ pub enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
     },
-    /// See or change what opens when you press Home.
+    /// Show or change the apps of the Home button and of the TV start.
     #[command(
-        after_help = "Examples:\n  tizenforge home get\n  tizenforge home set launcher\n  tizenforge home set com.samsung.tv.csfs    # Samsung Home\n\nChanging the app that Startup opens needs --root."
+        after_help = "Examples:\n  tizenforge home\n  tizenforge home set launcher           # Home button and TV start (root)\n  tizenforge home set --boot launcher    # only the TV start, without root\n  tizenforge home set samsung"
     )]
     Home {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
-        #[arg(value_parser = ["get", "set"])]
+        #[arg(value_parser = ["get", "set"], default_value = "get")]
         action: String,
-        /// Tool name or app ID for set
+        /// Tool name, app ID or samsung, for set
         target: Option<String>,
+        /// Change only the app that the TV opens at its start. Needs no root
+        #[arg(long, conflicts_with = "tv")]
+        boot: bool,
         /// Replace Startup itself as the TV Home app
         #[arg(long)]
         tv: bool,
@@ -307,26 +309,58 @@ pub enum Commands {
     Vconf {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         #[arg(value_parser = ["get", "set"])]
         action: String,
         /// Keys to read, or a type and key-value pairs to set
         #[arg(required = true, num_args = 1.., value_name = "ARGUMENTS")]
         args: Vec<String>,
     },
-    /// Turn the TV on, put it in standby or restart it. Standby and restart need root.
+    /// Wake the TV with Wake-on-LAN, or turn it off or restart it.
+    #[command(
+        after_help = "on       Send Wake-on-LAN from this PC and wait for the TV. Needs no root\noff      Press the power key, so that the TV goes to standby. Needs root\nreboot   Restart the TV and wait for its Home app. Needs root"
+    )]
     Power {
         #[command(flatten)]
         output: Output,
-        #[command(flatten)]
-        root: Root,
         #[arg(value_parser = ["on", "off", "reboot"])]
         action: String,
-        /// The MAC address for on
+        /// MAC address for Wake-on-LAN, if not yet known
         #[arg(long)]
         mac: Option<String>,
     },
+    /// Print the completion script for your shell.
+    #[command(
+        after_help = "Load it in the present shell:\n  source <(tizenforge completions bash)\n\nFor fish:\n  tizenforge completions fish | source"
+    )]
+    Completions {
+        /// bash, elvish, fish, powershell or zsh
+        #[arg(hide_possible_values = true)]
+        shell: clap_complete::Shell,
+    },
+}
+
+/// The command line with the grouped index as its help.
+pub fn command() -> clap::Command {
+    Args::command().help_template(help_index())
+}
+
+pub fn parse() -> Args {
+    let matches = command().get_matches();
+    Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
+}
+
+/// Adds the styles to the index. clap removes them when the output is not a terminal.
+fn help_index() -> String {
+    let paint = |style: &clap::builder::styling::Style, text: &str| format!("{style}{text}{style:#}");
+    let line = |line: &str| match line.strip_prefix("  ") {
+        Some(entry) if !entry.starts_with([' ', '{']) => {
+            let end = entry.find("  ").unwrap_or(entry.len());
+            format!("  {}{}", paint(STYLES.get_literal(), &entry[..end]), &entry[end..])
+        }
+        None if !line.is_empty() && !line.contains(['{', '\'']) => paint(STYLES.get_header(), line),
+        _ => line.to_string(),
+    };
+    include_str!("cli/help.txt").lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
@@ -338,38 +372,42 @@ pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
     Ok(())
 }
 
+/// The address from `--host`.
+static HOST: OnceLock<String> = OnceLock::new();
+
 pub fn require_host() -> Result<String> {
+    if let Some(host) = HOST.get() {
+        return Ok(host.clone());
+    }
     match std::env::var("TV_HOST") {
         Ok(host) if !host.trim().is_empty() => Ok(host),
-        _ => crate::config::saved_host().ok_or_else(|| Error::message("set TV_HOST to the IP address of your TV")),
+        _ => crate::config::saved_host()
+            .ok_or_else(|| Error::message("tizenforge has no TV address. Save one with a check of the TV:\n  tizenforge check <ADDRESS>")),
     }
 }
 
 // A log that follows takes the lock for each read, so other commands can use the TV between the reads.
 fn needs_lock(command: &Commands) -> bool {
-    !matches!(command, Commands::Lock { .. } | Commands::Ssh { .. } | Commands::Log { follow: true, .. })
+    !matches!(command, Commands::Lock { .. } | Commands::Ssh { .. } | Commands::Completions { .. } | Commands::Log { follow: true, .. })
 }
 
 pub fn dispatch(args: Args) -> Result<i32> {
+    if let Some(host) = args.host.as_deref().map(str::trim).filter(|host| !host.is_empty()) {
+        let _ = HOST.set(host.to_string());
+    }
     let _guard = if needs_lock(&args.command) { Some(lock::exclusive()?) } else { None };
     dispatch_unlocked(args)
 }
 
-/// Opens the client of a command. `needed` is true for a command that does nothing without root.
-fn open(root: Root, needed: bool) -> Result<Session> {
-    if needed && !root.root {
-        return Err(Error::message(format!("this command needs root on the TV:\n  {}", again(&["--root"]))));
-    }
+/// The client of a command that also works without root. `--root` must give root.
+fn open(root: Root) -> Result<Session> {
     let host = tv_host()?;
-    if !root.root {
-        return Ok(Session::new(host));
-    }
-    if needed { Ok(Session::with_root(host)) } else { root_session(&host) }
+    if root.root { crate::bootstrap::root_session(&host) } else { Ok(Session::new(host)) }
 }
 
-/// A session with root, or an error that says how to get root over SSH.
-fn root_session(host: &str) -> Result<Session> {
-    crate::bootstrap::root_session(host)
+/// The client of a command that always needs root, or that uses root when the TV has it.
+fn rooted() -> Result<Session> {
+    tv_host().map(Session::with_root)
 }
 
 /// A session for install. It can start the root setup during the install question.
@@ -486,7 +524,9 @@ fn prepare_uninstall(host: &Session, id: &str, ask: Option<install::Confirm>) ->
         }
     }
     if is("ssh-root") {
-        eprintln!("SSH (Root) gives tizenforge root on the TV. Without it, the --root commands stop working.");
+        eprintln!(
+            "SSH (Root) gives tizenforge root on the TV. Without it, these commands stop working: exec, home set, key, log, power off, power reboot, pull, push, screenshot and vconf."
+        );
         if let Some(ask) = ask {
             return ask("Remove SSH (Root)?");
         }
@@ -495,10 +535,9 @@ fn prepare_uninstall(host: &Session, id: &str, ask: Option<install::Confirm>) ->
         if host.has_root()? {
             crate::home::leave(host, id)?;
         } else if is("system") {
-            return Err(Error::message(format!(
-                "the uninstall of System needs root to restore the Home app:\n  {}\nTo undo a setup:\n  tizenforge teardown",
-                again(&["--root"])
-            )));
+            return Err(Error::message(
+                "the uninstall of System needs root to restore the Home app. Remove the setup instead:\n  tizenforge teardown",
+            ));
         } else if let Err(error) = leave_home_as_user(host.host(), id) {
             eprintln!(
                 "tizenforge cannot check the Home app: {error}\nIf the Launcher is your Home app, the TV can fail to open a home screen after a restart."
@@ -526,8 +565,6 @@ fn confirm() -> Option<crate::install::Confirm> {
 }
 
 fn dispatch_unlocked(args: Args) -> Result<i32> {
-    let session = |root: Root| open(root, false);
-    let rooted = |root: Root| open(root, true);
     match args.command {
         Commands::Setup { address, dry_run, no_root, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
             let address = crate::setup::resolve_host(address)?;
@@ -555,6 +592,15 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
         Commands::Teardown { address, dry_run, all, apps, yes } => {
             let address = crate::setup::resolve_host(address)?;
             crate::setup::teardown(address, all, dry_run, yes, apps)
+        }
+        Commands::Completions { shell } => {
+            clap_complete::generate(shell, &mut command(), "tizenforge", &mut std::io::stdout());
+            Ok(0)
+        }
+        Commands::Status { output } => {
+            let status = crate::status::read(&rooted()?)?;
+            output.print(&status, || status.summary())?;
+            Ok(0)
         }
         Commands::Check { root, address } => {
             let address = crate::setup::resolve_host(address)?;
@@ -589,15 +635,15 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let command: Vec<OsString> = command.into_iter().map(OsString::from).collect();
             lock::run_locked(&command)
         }
-        Commands::Exec { script, root } => {
-            let session = rooted(root)?;
+        Commands::Exec { script } => {
+            let session = rooted()?;
             let output = session.run_output(&script, 300)?;
             std::io::stdout().write_all(&output.stdout)?;
             std::io::stderr().write_all(&output.stderr)?;
             Ok(output.code)
         }
-        Commands::Push { output, args, root } => {
-            let session = rooted(root)?;
+        Commands::Push { output, args } => {
+            let session = rooted()?;
             let folder = args[args.len() - 1].clone();
             let mut names = Vec::new();
             for local in &args[..args.len() - 1] {
@@ -614,23 +660,22 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 .print(&names, || format!("Copied {} to {}", crate::setup::ui::count(names.len() as u64, "file"), output::line(&folder)))?;
             Ok(0)
         }
-        Commands::Pull { output, remote, local, root } => {
-            let session = rooted(root)?;
+        Commands::Pull { output, remote, local } => {
+            let session = rooted()?;
             let digest = session.pull(&remote, &local)?;
             output.print(&digest, || format!("Saved {}\n  SHA-256: {digest}", output::line(&local)))?;
             Ok(0)
         }
-        Commands::Power { output, action, mac, root } => {
-            let with_root = root.root;
-            let session = if action == "on" && !with_root { Session::new(require_host()?) } else { rooted(root)? };
+        Commands::Power { output, action, mac } => {
+            let session = rooted()?;
             match action.as_str() {
                 "on" => {
                     let result = power::wake(&session, mac.as_deref(), 120)?;
                     output.print(&result, || {
-                        match (result.woke, with_root) {
-                            (true, _) => "The TV is on.",
-                            (false, true) => "The TV was already on.",
-                            (false, false) => "The TV answers. If the screen is dark, use the remote. Only root can tell standby from on.",
+                        match (result.woke, result.state_known) {
+                            (true, _) => "The TV is on. Wake-on-LAN worked.",
+                            (false, true) => "The TV was already on. No Wake-on-LAN was sent.",
+                            (false, false) => "The TV answers, so no Wake-on-LAN was sent. If the screen is dark, use the remote.",
                         }
                         .into()
                     })?;
@@ -649,37 +694,52 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
-        Commands::Home { output, action, target, tv, root } => {
-            let session = rooted(root)?;
-            let arguments: Vec<String> = match (action.as_str(), target) {
-                ("get", None) => vec!["get".to_string()],
-                ("get", Some(_)) => return Err(Error::message("home get takes no target")),
-                ("set", Some(target)) => {
-                    let target = package_id(&target);
-                    validate_id("app ID", &target)?;
-                    vec!["set".to_string(), target]
-                }
-                ("set", None) => return Err(Error::message("home set needs an app ID")),
-                _ => unreachable!(),
-            };
-            let result = match arguments.as_slice() {
-                [_, target] if !tv => {
-                    let now = home_control(&session, &["get"])?;
-                    match choose(&session, &now, target)? {
-                        Some(state) => state,
-                        None => home_control(&session, &["set", target])?,
-                    }
-                }
-                _ => {
-                    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-                    add_choice(&session, home_control(&session, &arguments)?)?
+        Commands::Home { output, action, target, boot, tv } => {
+            let session = rooted()?;
+            let target = match (action.as_str(), target) {
+                ("get", None) if boot || tv => return Err(Error::message("--boot and --tv need `home set`")),
+                ("get", None) => None,
+                ("get", Some(_)) => return Err(Error::message("home get takes no app. To change Home, use `tizenforge home set <APP>`")),
+                (_, Some(target)) if target == "samsung" => Some(crate::setup::SAMSUNG_HOME.to_string()),
+                (_, Some(target)) => Some(package_id(&target)),
+                (_, None) => {
+                    return Err(Error::message(
+                        "home set needs an app, for example:\n  tizenforge home set launcher\n  tizenforge home set samsung",
+                    ));
                 }
             };
-            output.print(&result, || output::home(&result, action == "set"))?;
+            if let Some(target) = &target {
+                validate_id("app ID", target)?;
+            }
+            let root = session.has_root()?;
+            if let Some(target) = target.as_ref().filter(|_| !boot && !root) {
+                return Err(Error::message(format!(
+                    "a change of the Home button needs root. {}\nWithout root, you can change only the app that the TV opens at its start:\n  tizenforge home set --boot {target}",
+                    crate::hint::GET_ROOT
+                )));
+            }
+            let user = crate::session::UserSession::new(session.host());
+            let host: &dyn Host = if root { &session } else { &user };
+            if !root && !user.has_user()? {
+                return Err(Error::message(
+                    "tizenforge uses the Home settings over SSH. Install SSH (User) and Python 3:\n  tizenforge install ssh-user\n  tizenforge install python3",
+                ));
+            }
+            let state = match &target {
+                None => home_control(host, &["get"])?,
+                Some(target) if boot => home_control(host, &["set-boot", target])?,
+                Some(target) if tv => home_control(host, &["set", target])?,
+                Some(target) => match choose(host, &home_control(host, &["get"])?, target)? {
+                    Some(state) => state,
+                    None => home_control(host, &["set", target])?,
+                },
+            };
+            let state = add_choice(host, state)?;
+            output.print(&state, || output::home(&state, target.is_some()))?;
             Ok(0)
         }
-        Commands::Vconf { output, action, args, root } => {
-            let session = rooted(root)?;
+        Commands::Vconf { output, action, args } => {
+            let session = rooted()?;
             let result = match action.as_str() {
                 "get" => vconf::get(&session, &args)?,
                 "set" => {
@@ -744,8 +804,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
-        Commands::Log { args, kernel, dlog, follow, lines, root } => {
-            let session = rooted(root)?;
+        Commands::Log { args, kernel, dlog, follow, lines } => {
+            let session = rooted()?;
             if dlog {
                 logs::dlog(&session, &args, lines)?;
             } else if kernel {
@@ -761,8 +821,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
-        Commands::Key { output, keys, out, root } => {
-            let session = rooted(root)?;
+        Commands::Key { output, keys, out } => {
+            let session = rooted()?;
             let out = out.map(std::path::PathBuf::from).unwrap_or_else(|| crate::paths::cache_dir().join("key"));
             let result = app::press_keys(&session, &keys, &out)?;
             output.print(&result, || {
@@ -774,8 +834,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             })?;
             Ok(0)
         }
-        Commands::Screenshot { output, file, app, root } => {
-            let session = rooted(root)?;
+        Commands::Screenshot { output, file, app } => {
+            let session = rooted()?;
             let file = file.map(std::path::PathBuf::from).unwrap_or_else(|| {
                 let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0);
                 crate::paths::cache_dir().join("screenshots").join(format!("{time}.png"))
@@ -784,9 +844,9 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             output.print(&json!({ "screenshot": path }), || format!("Saved {}", output::line(&path)))?;
             Ok(0)
         }
-        Commands::Uninstall { output, package, root } => {
+        Commands::Uninstall { output, package } => {
             let package = package_id(&choose_ssh(package, "uninstall")?);
-            let session = session(root)?;
+            let session = rooted()?;
             if !prepare_uninstall(&session, &package, confirm())? {
                 eprintln!("Nothing was removed.");
                 return Ok(1);
@@ -796,7 +856,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Run { output, target, installed, build, dev, seconds, keys, keep, out, nix_args, sign_dir, atl, root } => {
-            let session = session(root)?;
+            let session = open(root)?;
             let target = if installed { package_id(&target) } else { target };
             let out = out.unwrap_or_else(|| crate::paths::cache_dir().join("run").to_string_lossy().into_owned());
             let result =
@@ -837,13 +897,26 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_needs_root_stops_without_the_flag() {
-        let error = open(Root { root: false }, true).unwrap_err().to_string();
-        assert!(error.contains("needs root") && error.contains("--root"), "{error}");
+    fn only_the_commands_that_work_both_ways_have_a_root_flag() {
+        let parses = |line: &str| Args::try_parse_from(line.split(' ')).is_ok();
+        for line in ["install --root a.tpk", "run --root .", "check --root", "report --root", "ssh --root"] {
+            assert!(parses(&format!("tizenforge {line}")), "{line}");
+        }
+        for line in ["exec --root id", "log --root a.b", "key --root up", "home --root", "vconf --root get a", "uninstall --root a.b"] {
+            assert!(!parses(&format!("tizenforge {line}")), "{line}");
+        }
         let session = Session::new("192.0.2.1");
         assert!(!session.has_root().unwrap());
         assert!(session.run("true", 5, false).unwrap_err().to_string().contains("--root"));
         assert!(session.pull_file("/x", 5, true, 5).unwrap_err().to_string().contains("--root"));
+    }
+
+    #[test]
+    fn the_host_option_works_before_and_after_the_command() {
+        let host = |line: &str| Args::try_parse_from(line.split(' ')).unwrap().host;
+        assert_eq!(host("tizenforge --host 192.0.2.5 status").as_deref(), Some("192.0.2.5"));
+        assert_eq!(host("tizenforge home --host 192.0.2.5").as_deref(), Some("192.0.2.5"));
+        assert_eq!(host("tizenforge status"), None);
     }
 
     #[test]
@@ -893,8 +966,7 @@ mod tests {
 
     #[test]
     fn the_help_covers_every_command_and_fits_80_columns() {
-        use clap::CommandFactory;
-        let mut command = Args::command().term_width(80);
+        let mut command = command().term_width(80);
         let index = command.render_help().to_string();
         let names: Vec<String> = command.get_subcommands().map(|command| command.get_name().to_string()).collect();
         // The last line of the index describes `help`.

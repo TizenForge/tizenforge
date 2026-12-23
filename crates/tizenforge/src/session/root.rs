@@ -141,7 +141,8 @@ fn transport_hint(host: &str, login: SshLogin, capture: &Capture) -> String {
             );
         }
         if stderr.contains("Connection refused") || stderr.contains("Connection timed out") || stderr.contains("No route to host") {
-            return format!("{} on {host} does not answer on port {}", login.label, login.port);
+            let install = if login.port == SSH_PORT { "tizenforge setup" } else { "tizenforge install ssh-user" };
+            return format!("{} on {host} does not answer on port {}. To set it up:\n  {install}", login.label, login.port);
         }
         if !stderr.trim().is_empty() {
             return format!("the SSH connection to {host} failed: {}", stderr.trim());
@@ -298,10 +299,33 @@ pub fn sdk_exist_many(host: &str, paths: &[String]) -> Result<Vec<bool>> {
     }
     let _guard = lock::exclusive()?;
     let sdb = sdb::connect(host, Duration::from_secs(30))?;
-    let result =
-        paths.iter().map(|remote| sdb.sync_stat(remote).map(|stat| stat.is_some()).map_err(|error| Error::link(host, error))).collect();
+    // Each answer takes about 0.1 s, so the paths share a few parallel streams.
+    let workers = paths.len().min(8);
+    let result = std::thread::scope(|scope| {
+        let stat = |first: usize| {
+            let sdb = &sdb;
+            let paths = paths.iter().enumerate().skip(first).step_by(workers);
+            scope.spawn(move || paths.map(|(index, path)| Ok((index, sdb.sync_stat(path)?.is_some()))).collect::<Vec<_>>())
+        };
+        let threads: Vec<_> = (0..workers).map(stat).collect();
+        let mut found = vec![false; paths.len()];
+        for answer in threads.into_iter().flat_map(|thread| thread.join().expect("a STAT thread does not panic")) {
+            let (index, present) = answer.map_err(|error: tizenforge_sdb::Error| Error::link(host, error))?;
+            found[index] = present;
+        }
+        Ok(found)
+    });
     sdb::close(sdb);
     result
+}
+
+/// Returns the names in a TV folder over SDB `sync:` LIST.
+pub fn sdk_list(host: &str, folder: &str) -> Result<Vec<String>> {
+    let _guard = lock::exclusive()?;
+    let sdb = sdb::connect(host, Duration::from_secs(30))?;
+    let result = sdb.sync_list(folder).map_err(|error| Error::link(host, error));
+    sdb::close(sdb);
+    Ok(result?.into_iter().map(|entry| entry.name).filter(|name| name != "." && name != "..").collect())
 }
 
 /// Reads output from a named SDB service under the host lock.

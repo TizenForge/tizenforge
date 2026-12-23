@@ -74,6 +74,8 @@ For example, `./tizenforge install firewall` asks before using root to enable au
 - [TV access](docs/tv-access.md) covers the Home app, remote keys, screenshots, file transfers and power controls.
 - [Environment variables](docs/environment.md) includes `TV_HOST`. [Build and test](docs/build.md) covers development builds.
 
+`./tizenforge status` shows what is installed on the TV. `./tizenforge completions bash` prints the completion script for your shell; zsh and fish also work.
+
 Run `./tizenforge help` or `./tizenforge install --help` for the available options.
 
 > Most of the code and the documentation in this repository were written with AI tools.

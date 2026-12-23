@@ -16,6 +16,7 @@ pub mod runtime;
 pub mod session;
 pub mod setup;
 pub mod signing;
+pub mod status;
 pub mod validate;
 pub mod vconf;
 pub mod vendor;

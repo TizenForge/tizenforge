@@ -9,9 +9,10 @@ Show this path at the top of the command index. The Linux PC and TV need a [deve
 ```sh
 tizenforge check
 tizenforge install app.apk
+tizenforge setup
 ```
 
-Group commands by task. Show common options before automation, testing and build options. Describe root in words. Only mention it when a choice or action requires it. Give copyable examples. A preview example must never apply changes.
+Group commands by task. Show common options before automation, testing and build options. Describe root in words. Only mention it when a choice or action requires it. A command has a `--root` flag only when it works both with and without root. Give copyable examples. A preview example must never apply changes.
 
 ## Decisions and results
 
@@ -20,13 +21,14 @@ Group commands by task. Show common options before automation, testing and build
 - For Launcher, report installation before asking to change Home. Declining this choice keeps Launcher installed and leaves Home alone. If a later action fails, identify what already succeeded.
 - Show a useful name and version when available. Use the actual package version when the release tag differs. Give Android users a copyable removal command. Keep installer diagnostics out of success messages.
 - For Home, describe what the Home button opens. Distinguish the app assigned to the button from the app that Startup opens. If the selection is unknown, say so.
+- For setup and teardown, ask all questions before the first change. When the TV must restart, wait for it in a terminal and continue. Group the teardown preview by its effect: removed, restored and kept. Use product names, not package IDs.
 - For setup, separate the preview from execution. Mark completed steps, warnings and failures consistently with the TV check. Distinguish a matching version from a verified previous step. Matching version numbers do not establish that the package contents match.
 
 ## Output contract
 
 | Command | Terminal | Redirected standard output |
 | --- | --- | --- |
-| install, uninstall, home, run, key, screenshot, power, push, pull, vconf | Short summary by default. Use `--json` for the script format. | Preserve the JSON schema, including scalar strings, and exit status. |
+| status, install, uninstall, home, run, key, screenshot, power, push, pull, vconf | Short summary by default. Use `--json` for the script format. | Preserve the JSON schema, including scalar strings, and exit status. |
 | check, setup, teardown, report | Readable text with status words or symbols. | Plain text. No terminal color codes. |
 | exec, ssh, log, lock | Preserve the command or log stream. | Preserve the command or log stream. |
 

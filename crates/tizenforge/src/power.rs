@@ -21,6 +21,9 @@ pub struct OffResult {
 pub struct WakeResult {
     pub woke: bool,
     pub seconds: u64,
+    /// Only root can tell standby from on.
+    #[serde(skip)]
+    pub state_known: bool,
 }
 
 fn run_ip(args: &[&str]) -> Result<String> {
@@ -178,12 +181,12 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
     if session.reachable(5) {
         let _ = learn_mac(host);
         // SDB has no service that shows the power state.
-        if !session.has_root()? {
-            return Ok(WakeResult { woke: false, seconds: 0 });
+        if !session.has_root().unwrap_or(false) {
+            return Ok(WakeResult { woke: false, seconds: 0, state_known: false });
         }
         let query = || session.read("vconftool get memory/pm/state");
         if !needs_wake(query, || session.reachable(5), std::thread::sleep)? {
-            return Ok(WakeResult { woke: false, seconds: 0 });
+            return Ok(WakeResult { woke: false, seconds: 0, state_known: true });
         }
         // The S90C ignores Wake-on-LAN and the power-on key while its network answers in standby.
         eprintln!("the TV is in standby: tizenforge waits until its network stops, then sends Wake-on-LAN");
@@ -203,6 +206,7 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
         packet.extend_from_slice(&mac_bytes);
     }
     let target = broadcast_for(host)?;
+    eprintln!("Sending Wake-on-LAN to {mac}…");
     let sent = Instant::now();
     let socket = UdpSocket::bind(("0.0.0.0", 0))?;
     socket.set_broadcast(true)?;
@@ -212,7 +216,7 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
         }
         if session.reachable(5) {
             let seconds = start.elapsed().as_secs_f64().round() as u64;
-            return Ok(WakeResult { woke: true, seconds });
+            return Ok(WakeResult { woke: true, seconds, state_known: true });
         }
         std::thread::sleep(Duration::from_secs(2));
     }

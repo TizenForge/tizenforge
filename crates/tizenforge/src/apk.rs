@@ -57,6 +57,8 @@ pub fn wrappers(host: &dyn Host) -> Result<Vec<String>> {
     let mut ids = parse_applist(&text);
     ids.sort();
     ids.dedup();
+    let folders = host.list("/opt/usr/apps")?;
+    ids.retain(|id| folders.contains(id) && !["org.tizen.", "com.samsung.tv.", "com.samsung.tizen."].iter().any(|own| id.starts_with(own)));
     let paths: Vec<String> = ids.iter().map(|id| wrapper_apk(id)).collect();
     let present = host.exist_many(&paths)?;
     Ok(ids.into_iter().zip(present).filter_map(|(id, yes)| yes.then_some(id)).collect())
