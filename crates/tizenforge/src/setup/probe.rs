@@ -1,40 +1,113 @@
 //! Runs the probe app through SDB before setup installs the TizenForge packages.
 //!
 //! The probe app is a small TizenForge app. It runs in the owner context and loads the
-//! system libraries and functions that TizenForge apps need. The app and the PC exchange
-//! files in the SDK staging folder, because SDB cannot read file content on newer firmware.
+//! system libraries and functions that TizenForge apps need. It also reads TV facts that
+//! SDB cannot read. The app and the PC exchange files in the SDK staging folder, because
+//! SDB cannot read file content on newer firmware.
 
 use super::helper::{Helper, POLL_INTERVAL, TIMEOUT};
 use crate::error::{Error, Result};
 use crate::home::CHECK_LIBRARIES;
+use crate::paths::SDK_TMP;
 use crate::session::Host;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PROBE: Helper = Helper { id: "io.github.tizenforge.probe", title: "the probe app", prefix: "tizenforge-probe." };
 
+/// The TV identity that the probe reads from the fixed system files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirmwareInfo {
+    pub model: String,
+    pub tizen: String,
+    pub firmware: String,
+}
+
+/// What the probe found for the .NET runtime.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RuntimeState {
+    Supported,
+    Missing,
+    #[default]
+    Unavailable,
+}
+
 /// What the probe app verified in the owner context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProbeResult {
     pub libraries: u64,
     pub symbols: u64,
+    pub loaded: u64,
+    pub firmware: Option<FirmwareInfo>,
+    pub runtime: RuntimeState,
+    pub wayland: Option<bool>,
+    pub space: Option<u64>,
+    pub clock: Option<bool>,
+    pub screen: Option<bool>,
 }
 
-/// Installs the probe app, runs the library check and removes the app again.
+/// Installs the probe app, runs the check and removes the app again.
 pub fn run(host: &dyn Host) -> Result<ProbeResult> {
     let package = crate::session::asset("probe.tpk")?;
     run_package(host, &package, TIMEOUT, POLL_INTERVAL)
 }
 
-fn run_package(host: &dyn Host, package: &[u8], timeout: Duration, poll: Duration) -> Result<ProbeResult> {
-    PROBE.install(host, package)?;
-    let result = PROBE.ask(host, &request_text(CHECK_LIBRARIES), timeout, poll);
-    let cleanup = PROBE.uninstall(host);
-    result.map_err(|error| Error::message(format!("{error}. The TV cannot run TizenForge apps")))?;
-    cleanup?;
-    Ok(expected())
+/// Forces the SDB path, so the probe always installs as owner, even when SSH (Root) works.
+struct SdbHost<'a>(&'a dyn Host);
+
+impl Host for SdbHost<'_> {
+    fn run(&self, script: &str, timeout: u64, check: bool) -> Result<String> {
+        self.0.run(script, timeout, check)
+    }
+    fn pull(&self, remote: &str, local: &str) -> Result<String> {
+        self.0.pull(remote, local)
+    }
+    fn push(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+        self.0.push(data, remote, mode)
+    }
+    fn push_to_sdk_tmp(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+        self.0.push_to_sdk_tmp(data, remote, mode)
+    }
+    fn sdb_service(&self, name: &str, timeout: u64) -> Result<String> {
+        self.0.sdb_service(name, timeout)
+    }
+    fn has_root(&self) -> Result<bool> {
+        Ok(false)
+    }
+    fn exists(&self, remote: &str) -> Result<bool> {
+        self.0.exists(remote)
+    }
+    fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+        self.0.exist_many(paths)
+    }
+    fn list(&self, folder: &str) -> Result<Vec<String>> {
+        self.0.list(folder)
+    }
+    fn reachable(&self, timeout: u64) -> bool {
+        self.0.reachable(timeout)
+    }
 }
 
-fn request_text(libraries: &[(&str, &[&str])]) -> String {
+fn run_package(host: &dyn Host, package: &[u8], timeout: Duration, poll: Duration) -> Result<ProbeResult> {
+    let sdb = SdbHost(host);
+    PROBE.install(&sdb, package)?;
+    let result = (|| -> Result<ProbeResult> {
+        let token = PROBE.ask(&sdb, &request_text(CHECK_LIBRARIES, now_seconds()), timeout, poll)?;
+        let mut result = expected();
+        let names = sdb.list(SDK_TMP).unwrap_or_default();
+        parse_markers(&names, &token, &mut result);
+        Ok(result)
+    })();
+    let cleanup = PROBE.uninstall(&sdb);
+    let result = result.map_err(|error| Error::message(format!("{error}. The TV cannot run TizenForge apps")))?;
+    cleanup?;
+    Ok(result)
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
+
+fn request_text(libraries: &[(&str, &[&str])], now: u64) -> String {
     let mut text = String::new();
     for (library, symbols) in libraries {
         text.push_str(library);
@@ -44,12 +117,57 @@ fn request_text(libraries: &[(&str, &[&str])]) -> String {
         }
         text.push('\n');
     }
+    text.push_str(&format!("firmware\nruntime\nwayland\nspace\nscreen\nclock {now}\n"));
     text
 }
 
 fn expected() -> ProbeResult {
     let symbols = CHECK_LIBRARIES.iter().map(|(_, symbols)| symbols.len() as u64).sum();
-    ProbeResult { libraries: CHECK_LIBRARIES.len() as u64 + 1, symbols }
+    ProbeResult { libraries: CHECK_LIBRARIES.len() as u64 + 1, symbols, loaded: CHECK_LIBRARIES.len() as u64, ..Default::default() }
+}
+
+fn parse_markers(names: &[String], token: &str, result: &mut ProbeResult) {
+    let prefix = format!("{}{token}.", PROBE.prefix);
+    for name in names {
+        let Some(marker) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        match marker {
+            "firmware.unavailable" => result.firmware = None,
+            _ if marker.starts_with("firmware.") => {
+                if let Some(info) = decode_firmware(&marker["firmware.".len()..]) {
+                    result.firmware = Some(info);
+                }
+            }
+            "runtime.supported" => result.runtime = RuntimeState::Supported,
+            "runtime.missing" => result.runtime = RuntimeState::Missing,
+            "runtime.unavailable" => result.runtime = RuntimeState::Unavailable,
+            "wayland.yes" => result.wayland = Some(true),
+            "wayland.no" => result.wayland = Some(false),
+            _ if marker == "wayland.unavailable" => result.wayland = None,
+            "space.unavailable" => result.space = None,
+            _ if marker.starts_with("space.") => {
+                if let Ok(bytes) = marker["space.".len()..].parse::<u64>() {
+                    result.space = Some(bytes);
+                }
+            }
+            "clock.ok" => result.clock = Some(true),
+            "clock.bad" => result.clock = Some(false),
+            "screen.on" => result.screen = Some(true),
+            "screen.off" => result.screen = Some(false),
+            _ => {}
+        }
+    }
+}
+
+fn decode_firmware(encoded: &str) -> Option<FirmwareInfo> {
+    let bytes = hex::decode(encoded).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    let mut parts = text.split('\x1f');
+    let model = parts.next()?.to_string();
+    let tizen = parts.next()?.to_string();
+    let firmware = parts.next()?.to_string();
+    (parts.next().is_none()).then_some(FirmwareInfo { model, tizen, firmware })
 }
 
 #[cfg(test)]
@@ -165,11 +283,13 @@ mod tests {
     }
 
     #[test]
-    fn a_probe_request_carries_the_libraries() {
-        let text = request_text(&[("libc.so.6", &["getuid", "open"])]);
-        assert_eq!(text, "libc.so.6 getuid open\n");
+    fn a_probe_request_carries_the_libraries_and_tv_facts() {
+        let text = request_text(&[("libc.so.6", &["getuid", "open"])], 123);
+        assert!(text.starts_with("libc.so.6 getuid open\n"), "{text}");
+        assert!(text.ends_with("firmware\nruntime\nwayland\nspace\nscreen\nclock 123\n"), "{text}");
         let expected = expected();
         assert_eq!(expected.libraries, CHECK_LIBRARIES.len() as u64 + 1);
+        assert_eq!(expected.loaded, CHECK_LIBRARIES.len() as u64);
         assert!(expected.symbols > 0);
     }
 
@@ -190,6 +310,56 @@ mod tests {
         assert!(!*host.installed.borrow());
         let pushes = host.pushes.borrow();
         assert!(pushes.iter().any(|(_, remote)| remote.ends_with(REQUEST_NAME)));
+    }
+
+    #[test]
+    fn the_probe_markers_fill_the_extra_facts() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let prefix = format!("{RESULT_PREFIX}{token}.");
+        let encoded = hex::encode("T-PTMCDEUC\x1f7.0.0\x1fT-PTMCDEUC-2000.2");
+        let mut result = expected();
+        parse_markers(
+            &[
+                format!("{prefix}firmware.{encoded}"),
+                format!("{prefix}runtime.supported"),
+                format!("{prefix}wayland.yes"),
+                format!("{prefix}space.2000000000"),
+                format!("{prefix}clock.ok"),
+                format!("{prefix}screen.on"),
+            ],
+            token,
+            &mut result,
+        );
+        assert_eq!(
+            result.firmware,
+            Some(FirmwareInfo { model: "T-PTMCDEUC".into(), tizen: "7.0.0".into(), firmware: "T-PTMCDEUC-2000.2".into() })
+        );
+        assert_eq!(result.runtime, RuntimeState::Supported);
+        assert_eq!(result.wayland, Some(true));
+        assert_eq!(result.space, Some(2_000_000_000));
+        assert_eq!(result.clock, Some(true));
+        assert_eq!(result.screen, Some(true));
+    }
+
+    #[test]
+    fn the_probe_reports_unavailable_tv_facts() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let prefix = format!("{RESULT_PREFIX}{token}.");
+        let mut result = expected();
+        parse_markers(
+            &[
+                format!("{prefix}firmware.unavailable"),
+                format!("{prefix}runtime.unavailable"),
+                format!("{prefix}wayland.unavailable"),
+                format!("{prefix}space.unavailable"),
+            ],
+            token,
+            &mut result,
+        );
+        assert_eq!(result.firmware, None);
+        assert_eq!(result.runtime, RuntimeState::Unavailable);
+        assert_eq!(result.wayland, None);
+        assert_eq!(result.space, None);
     }
 
     #[test]

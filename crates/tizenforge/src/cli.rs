@@ -425,7 +425,7 @@ fn first_host() -> Result<String> {
     let host = crate::setup::resolve_host(None)?;
     let session = Session::new(host.clone());
     crate::setup::check_link(&host, &session)?;
-    eprintln!("Checking the TV. This installs nothing");
+    eprintln!("Checking the TV over SDB. TizenForge installs a probe app briefly and removes it.");
     let mut findings = check::run(&session);
     findings.retain(|finding| finding.status != check::Status::NotChecked);
     check::eprint(&findings);

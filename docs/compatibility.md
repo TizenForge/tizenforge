@@ -4,7 +4,7 @@ We tested a Samsung S90C with Tizen 7.0 and firmware `T-PTMCDEUC-2000.2`. Other 
 
 ## Read the result
 
-Turn on [Developer Mode](setup.md#before-you-start) before running the check. This changes a TV setting. The standard check itself installs no app and changes no TV settings.
+Turn on [Developer Mode](setup.md#before-you-start) before running the check. This changes a TV setting. The standard check installs the probe app through SDB, runs it and removes it again. It changes no TV setting.
 
 | Result | What to do |
 | --- | --- |
@@ -21,7 +21,7 @@ For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`.
 | --- | --- |
 | Android apps | SmartTube ran on the test TV. Most app tests did not include signing in. Google Play Services and 64-bit-only builds are unsupported. |
 | Launcher alone | With System removed, switching Home in both directions and updating Launcher worked. Launcher opened after a restart. After a stop, it reopened with one press of Home. Home control uses the TizenForge root TFR1 helper when root is available. Without root, System uses the redirect method. |
-| Check | An unreachable address produced connection guidance and exit code 1. A unit test covers failure of root alone. |
+| Check | A check over SDB ran the probe app and removed it. The probe checked the libraries and functions of Rust programs and TV facts such as firmware, free space and the .NET runtime. A unit test covers failure of root alone. |
 | SSH installation | The interactive accept and cancel paths and the noninteractive prompt path were tested on the TV. |
 | Full setup | On the tested firmware, a second setup kept installed packages and restored the missing strace package. Newer firmware blocks the SDK command shell, so TizenForge uses SSH (Root) for file reads and commands. |
 | Add-ons | HDMI Passthrough still needs a receiver test. USB Ethernet still needs an adapter test. |

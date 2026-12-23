@@ -1,6 +1,8 @@
-//! Checks if a TV can run TizenForge. The checks need no root, install nothing and change no setting.
+//! Checks if a TV can run TizenForge. The checks need no root and change no setting.
+//! Over SDB, the full check installs the probe app briefly and removes it again.
 
 use super::manifest::Package;
+use super::probe::{self, ProbeResult, RuntimeState};
 use super::tv::{self, TESTED_FIRMWARE};
 use crate::error::{Error, Result};
 use crate::paths::{PARSER_DB, ROOT_BOOT_SCRIPT, SDK_TMP};
@@ -234,6 +236,18 @@ fn switch_host(facts: &HashMap<&str, &str>) -> Finding {
     }
 }
 
+fn space_finding(free: Option<u64>, android: bool) -> Finding {
+    let needed = if android { ANDROID_SPACE } else { PACKAGE_SPACE };
+    match free {
+        Some(free) if free >= ANDROID_SPACE => Finding::new("Space", Status::Passed, format!("{} MB free", free >> 20)),
+        Some(free) if free >= PACKAGE_SPACE && !android => {
+            Finding::new("Space", Status::Warning, format!("{} MB are free. Android apps need {} MB", free >> 20, ANDROID_SPACE >> 20))
+        }
+        Some(free) => Finding::new("Space", Status::Failed, format!("{} MB are free, and {} MB are necessary", free >> 20, needed >> 20)),
+        None => Finding::new("Space", Status::Warning, "the TV does not tell its free space"),
+    }
+}
+
 /// Reads the output of `script`. `now` is the time of the PC. `android` makes too little space for Android apps a failure.
 fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
     let pairs: Vec<(&str, &str)> = text.lines().filter_map(|line| line.split_once('=')).map(|(key, value)| (key, value.trim())).collect();
@@ -243,15 +257,7 @@ fn read_facts(text: &str, now: u64, android: bool) -> Vec<Finding> {
     }
     let mut findings = Vec::new();
     let free = facts.get("free").and_then(|value| value.parse::<u64>().ok()).map(|blocks| blocks * 1024);
-    let needed = if android { ANDROID_SPACE } else { PACKAGE_SPACE };
-    findings.push(match free {
-        Some(free) if free >= ANDROID_SPACE => Finding::new("Space", Status::Passed, format!("{} MB free", free >> 20)),
-        Some(free) if free >= PACKAGE_SPACE && !android => {
-            Finding::new("Space", Status::Warning, format!("{} MB are free. Android apps need {} MB", free >> 20, ANDROID_SPACE >> 20))
-        }
-        Some(free) => Finding::new("Space", Status::Failed, format!("{} MB are free, and {} MB are necessary", free >> 20, needed >> 20)),
-        None => Finding::new("Space", Status::Warning, "the TV does not tell its free space"),
-    });
+    findings.push(space_finding(free, android));
     findings.push(match facts.get("time").and_then(|value| value.parse::<u64>().ok()) {
         Some(time) if time.abs_diff(now) <= CLOCK_LIMIT => Finding::new("Clock", Status::Passed, "correct"),
         _ => Finding::new("Clock", Status::Warning, "the date of the TV is wrong, so downloads and logins of apps can fail"),
@@ -299,6 +305,108 @@ fn upload_result(text: &str, data: &str, remote: &str) -> Finding {
     }
 }
 
+/// Tests the SDB upload with STAT and LIST. The probe app removes the test file at its start.
+fn upload_sdb(host: &dyn Host) -> Finding {
+    let mut random = [0u8; 16];
+    OsRng.fill_bytes(&mut random);
+    let token = hex::encode(random);
+    let data = format!("tizenforge upload check {token}\n");
+    let name = format!("tizenforge-probe.upload-{}", &token[..12]);
+    let remote = format!("{SDK_TMP}/{name}");
+    if let Err(error) = host.push_to_sdk_tmp(data.as_bytes(), &remote, 0o644) {
+        return Finding::new("Upload", Status::Failed, error.to_string());
+    }
+    match host.exists(&remote) {
+        Ok(true) => {}
+        Ok(false) => return Finding::new("Upload", Status::Failed, "the test file did not arrive over SDB"),
+        Err(error) => return Finding::new("Upload", Status::Failed, error.to_string()),
+    }
+    let size = match host.size(&remote) {
+        Ok(size) => size,
+        Err(error) => return Finding::new("Upload", Status::Failed, error.to_string()),
+    };
+    let Some(size) = size else {
+        return Finding::new("Upload", Status::Failed, "the TV does not give the size of the test file");
+    };
+    if size != data.len() as u64 {
+        return Finding::new("Upload", Status::Failed, format!("the test file has {size} bytes, not {}", data.len()));
+    }
+    match host.list(SDK_TMP) {
+        Ok(names) if names.iter().any(|entry| entry == &name) => Finding::new("Upload", Status::Passed, "SDB push, STAT and LIST work"),
+        Ok(_) => Finding::new("Upload", Status::Failed, "the TV folder list does not show the test file"),
+        Err(error) => Finding::new("Upload", Status::Failed, error.to_string()),
+    }
+}
+
+fn probe_findings(result: &ProbeResult, android: bool) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    findings.push(match &result.firmware {
+        Some(info) => firmware(&tv::TvInfo {
+            model: info.model.clone(),
+            tizen: info.tizen.clone(),
+            firmware: info.firmware.clone(),
+            board: String::new(),
+        }),
+        None => Finding::new("TV", Status::NotChecked, "SDB cannot read the firmware files; test with `tizenforge check --root`"),
+    });
+    findings.push(match result.runtime {
+        RuntimeState::Supported => Finding::new(".NET", Status::Passed, "supported"),
+        RuntimeState::Missing => Finding::new(".NET", Status::Failed, "the TV has no supported .NET runtime"),
+        RuntimeState::Unavailable => {
+            Finding::new(".NET", Status::NotChecked, "SDB cannot read the .NET runtime; test with `tizenforge check --root`")
+        }
+    });
+    findings.push(space_finding(result.space, android));
+    findings.push(match result.clock {
+        Some(true) => Finding::new("Clock", Status::Passed, "correct"),
+        Some(false) => Finding::new("Clock", Status::Warning, "the date of the TV is wrong, so downloads and logins of apps can fail"),
+        None => Finding::new("Clock", Status::NotChecked, "the probe app did not tell the TV time; test with `tizenforge check --root`"),
+    });
+    findings.push(match result.screen {
+        Some(true) => Finding::new("Screen", Status::Passed, "on"),
+        Some(false) => Finding::new("Screen", Status::Warning, "the TV is in standby, so an app starts but shows no picture"),
+        None => Finding::new("Screen", Status::NotChecked, "SDB cannot read the screen state; test with `tizenforge check --root`"),
+    });
+    findings.push(Finding::new("Libraries", Status::Passed, format!("{} libraries load", LIBRARIES.len())));
+    findings.push(match result.wayland {
+        Some(true) => Finding::new("Graphics", Status::Passed, format!("{} libraries load", GRAPHICS.len())),
+        Some(false) => Finding::new("Graphics", Status::Failed, "the TV has no Wayland socket /run/wayland-0"),
+        None => Finding::new(
+            "Graphics",
+            Status::Warning,
+            format!("{} libraries load, but the check cannot read /run/wayland-0", GRAPHICS.len()),
+        ),
+    });
+    findings.push(Finding::new(
+        "ELF loader",
+        Status::Passed,
+        format!("{} libraries, {} functions, {} load tests passed", result.libraries, result.symbols, result.loaded),
+    ));
+    findings
+}
+
+fn probe_failure_findings(error: &Error) -> Vec<Finding> {
+    let unchecked = |title| match title {
+        "TV" => Finding::new("TV", Status::NotChecked, "the probe app did not run, so the firmware is not checked"),
+        ".NET" => Finding::new(".NET", Status::NotChecked, "the probe app did not run, so the .NET runtime is not checked"),
+        "Space" => Finding::new("Space", Status::NotChecked, "the probe app did not run, so the free space is not checked"),
+        "Clock" => Finding::new("Clock", Status::NotChecked, "the probe app did not run, so the date and time are not checked"),
+        "Screen" => Finding::new("Screen", Status::NotChecked, "the probe app did not run, so the screen state is not checked"),
+        "Libraries" => Finding::new("Libraries", Status::NotChecked, "the probe app did not run, so the system libraries are not checked"),
+        _ => Finding::new("Graphics", Status::NotChecked, "the probe app did not run, so the graphics are not checked"),
+    };
+    vec![
+        unchecked("TV"),
+        unchecked(".NET"),
+        unchecked("Space"),
+        unchecked("Clock"),
+        unchecked("Screen"),
+        unchecked("Libraries"),
+        unchecked("Graphics"),
+        Finding::new("ELF loader", Status::Failed, error.to_string()),
+    ]
+}
+
 fn installer(host: &dyn Host) -> Finding {
     match host.sdb_service("appcmd:appinfo:tizenforge.check", 30) {
         Ok(text) if text.contains("appcmd_exitcode") => Finding::new("Installer", Status::Passed, "answers"),
@@ -318,33 +426,39 @@ fn firmware(info: &tv::TvInfo) -> Finding {
     }
 }
 
-/// All checks after the connection.
+/// All checks after the connection. Over SDB it installs a probe app briefly and removes it.
 pub fn run(host: &dyn Host) -> Vec<Finding> {
-    run_for(host, false, false)
+    run_for(host, false, false, true)
 }
 
 /// All checks after the connection, with an explicit root test when `root_requested` is true.
 pub fn run_with_root(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
-    run_for(host, false, root_requested)
+    run_for(host, false, root_requested, true)
 }
 
-fn run_for(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding> {
+/// The checks that install nothing: the link and the installer over SDB, or the full SSH check.
+pub fn run_quick(host: &dyn Host) -> Vec<Finding> {
+    run_for(host, false, false, false)
+}
+
+fn run_for(host: &dyn Host, android: bool, root_requested: bool, use_probe: bool) -> Vec<Finding> {
     match host.has_root() {
         Ok(true) => run_over_ssh(host, android, root_requested),
-        Ok(false) => run_over_sdb(host, root_requested),
-        Err(error) => run_over_sdb_with_root_error(host, root_requested, error),
+        Ok(false) => run_sdb_findings(host, android, root_requested, None, use_probe),
+        Err(error) => run_sdb_findings(host, android, root_requested, Some(error), use_probe),
     }
 }
 
-fn run_over_sdb(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
-    run_sdb_findings(host, root_requested, None)
+fn root_sdb_finding(root_requested: bool, root_error: Option<Error>) -> Finding {
+    match root_error {
+        Some(error) if root_requested => Finding::new(ROOT, Status::Failed, error.to_string()),
+        Some(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
+        None if root_requested => Finding::new(ROOT, Status::Failed, "SSH (Root) did not log in"),
+        None => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
+    }
 }
 
-fn run_over_sdb_with_root_error(host: &dyn Host, root_requested: bool, error: Error) -> Vec<Finding> {
-    run_sdb_findings(host, root_requested, Some(error))
-}
-
-fn run_sdb_findings(host: &dyn Host, root_requested: bool, root_error: Option<Error>) -> Vec<Finding> {
+fn run_sdb_findings(host: &dyn Host, android: bool, root_requested: bool, root_error: Option<Error>, use_probe: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     match host.sdb_service("shell:0 getduid", 30) {
         Ok(text) if !text.trim().is_empty() => findings.push(Finding::new("Commands", Status::Passed, "SDB answers")),
@@ -354,18 +468,31 @@ fn run_sdb_findings(host: &dyn Host, root_requested: bool, root_error: Option<Er
     if findings[0].status == Status::Failed {
         return findings;
     }
-    findings.push(Finding::new("Upload", Status::NotChecked, "needs SSH (Root)"));
-    findings.push(Finding::new("TV", Status::NotChecked, "needs SSH (Root)"));
+    if !use_probe {
+        findings.push(installer(host));
+        findings.push(root_sdb_finding(root_requested, root_error));
+        return findings;
+    }
+    findings.push(upload_sdb(host));
     findings.push(installer(host));
-    findings.push(Finding::new(".NET", Status::NotChecked, "needs SSH (Root)"));
-    findings.push(Finding::new("System", Status::NotChecked, "needs SSH (Root)"));
-    findings.push(Finding::new("ELF loader", Status::NotChecked, "needs SSH (Root)"));
-    findings.push(match root_error {
-        Some(error) if root_requested => Finding::new(ROOT, Status::Failed, error.to_string()),
-        Some(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
-        None if root_requested => Finding::new(ROOT, Status::Failed, "SSH (Root) did not log in"),
-        None => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
-    });
+    match probe::run(host) {
+        Ok(mut result) => {
+            if result.wayland.is_none()
+                && let Ok(present) = host.exists("/run/wayland-0")
+            {
+                result.wayland = Some(present);
+            }
+            findings.extend(probe_findings(&result, android));
+        }
+        Err(error) => findings.extend(probe_failure_findings(&error)),
+    }
+    findings.push(Finding::new(
+        "Installed",
+        Status::NotChecked,
+        "SDB cannot read the package database; test with `tizenforge check --root`",
+    ));
+    findings.push(Finding::new("Switch host", Status::NotChecked, "only needed with root; test it with `tizenforge check --root`"));
+    findings.push(root_sdb_finding(root_requested, root_error));
     findings
 }
 
@@ -539,7 +666,7 @@ fn root(host: &dyn Host, requested: bool) -> Finding {
 
 /// Stops an install on a TV that cannot run it, and shows only the warnings that matter for the package.
 pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
-    let findings = run_for(host, package.name == "atl", false);
+    let findings = run_for(host, package.name == "atl", false, false);
     require(&findings)?;
     let known = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Passed);
     let root_available = findings.iter().any(|finding| finding.name == ROOT && finding.status == Status::Passed);
@@ -561,11 +688,22 @@ mod tests {
         root: std::result::Result<bool, &'static str>,
         status: String,
         now: u64,
+        uploads: std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>,
+        upload_names: std::cell::RefCell<Vec<String>>,
+        drop_upload: bool,
     }
 
     impl Default for MockHost {
         fn default() -> MockHost {
-            MockHost { home: Ok(r#"{"libraries":18,"symbols":120,"loaded":17}"#), root: Ok(false), status: String::new(), now: NOW }
+            MockHost {
+                home: Ok(r#"{"libraries":18,"symbols":120,"loaded":17}"#),
+                root: Ok(false),
+                status: String::new(),
+                now: NOW,
+                uploads: std::cell::RefCell::new(std::collections::HashMap::new()),
+                upload_names: std::cell::RefCell::new(Vec::new()),
+                drop_upload: false,
+            }
         }
     }
 
@@ -610,8 +748,27 @@ mod tests {
             Ok(())
         }
 
-        fn push_to_sdk_tmp(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+        fn push_to_sdk_tmp(&self, data: &[u8], remote: &str, _mode: u32) -> Result<()> {
+            if self.drop_upload {
+                return Ok(());
+            }
+            self.uploads.borrow_mut().insert(remote.to_string(), data.to_vec());
+            if let Some(name) = remote.rsplit('/').next() {
+                self.upload_names.borrow_mut().push(name.to_string());
+            }
             Ok(())
+        }
+
+        fn exists(&self, remote: &str) -> Result<bool> {
+            Ok(self.uploads.borrow().contains_key(remote))
+        }
+
+        fn size(&self, remote: &str) -> Result<Option<u64>> {
+            Ok(self.uploads.borrow().get(remote).map(|data| data.len() as u64))
+        }
+
+        fn list(&self, folder: &str) -> Result<Vec<String>> {
+            Ok(if folder == SDK_TMP { self.upload_names.borrow().clone() } else { Vec::new() })
         }
 
         fn sdb_service(&self, name: &str, _timeout: u64) -> Result<String> {
@@ -837,6 +994,89 @@ mod tests {
     fn the_upload_must_arrive_and_go_away() {
         let status = |text| upload_result(text, "abc", "/tmp/x").status;
         assert_eq!((status("abc gone\n"), status("abc"), status("abd gone")), (Status::Passed, Status::Warning, Status::Failed));
+    }
+
+    #[test]
+    fn an_sdb_upload_checks_push_stat_and_list() {
+        let host = MockHost::default();
+        let finding = upload_sdb(&host);
+        assert_eq!(finding.status, Status::Passed, "{finding:?}");
+        assert_eq!(finding.text, "SDB push, STAT and LIST work");
+        let name = host.upload_names.borrow()[0].clone();
+        assert!(name.starts_with("tizenforge-probe.upload-"), "{name}");
+        assert!(host.uploads.borrow().keys().all(|path| path.starts_with(SDK_TMP)));
+        let host = MockHost { drop_upload: true, ..Default::default() };
+        let finding = upload_sdb(&host);
+        assert_eq!(finding.status, Status::Failed);
+        assert_eq!(finding.text, "the test file did not arrive over SDB");
+    }
+
+    fn good_probe() -> ProbeResult {
+        ProbeResult {
+            libraries: 18,
+            symbols: 142,
+            loaded: 17,
+            firmware: Some(probe::FirmwareInfo { model: "T-PTMCDEUC".into(), tizen: "7.0.0".into(), firmware: "T-PTMCDEUC-2000.2".into() }),
+            runtime: RuntimeState::Supported,
+            wayland: Some(true),
+            space: Some(2_000_000_000),
+            clock: Some(true),
+            screen: Some(true),
+        }
+    }
+
+    #[test]
+    fn the_probe_findings_pass_a_good_tv() {
+        let findings = probe_findings(&good_probe(), false);
+        assert!(findings.iter().all(|finding| finding.status == Status::Passed), "{findings:?}");
+        let loader = findings.iter().find(|finding| finding.name == "ELF loader").unwrap();
+        assert_eq!(loader.text, "18 libraries, 142 functions, 17 load tests passed");
+        let tv = findings.iter().find(|finding| finding.name == "TV").unwrap();
+        assert_eq!(tv.text, "Tizen 7.0.0, firmware T-PTMCDEUC-2000.2");
+        assert!(require(&findings).is_ok());
+    }
+
+    #[test]
+    fn the_probe_findings_show_unavailable_facts_and_warnings() {
+        let mut result = good_probe();
+        result.firmware = None;
+        result.runtime = RuntimeState::Unavailable;
+        result.wayland = None;
+        result.space = None;
+        result.clock = None;
+        result.screen = None;
+        let findings = probe_findings(&result, false);
+        assert_eq!(status(&findings, "TV"), Status::NotChecked);
+        assert_eq!(status(&findings, ".NET"), Status::NotChecked);
+        assert_eq!(status(&findings, "Space"), Status::Warning);
+        assert_eq!(status(&findings, "Clock"), Status::NotChecked);
+        assert_eq!(status(&findings, "Screen"), Status::NotChecked);
+        assert_eq!(status(&findings, "Graphics"), Status::Warning);
+        assert_eq!(status(&findings, "Libraries"), Status::Passed);
+        assert_eq!(status(&findings, "ELF loader"), Status::Passed);
+
+        let mut result = good_probe();
+        result.runtime = RuntimeState::Missing;
+        result.wayland = Some(false);
+        result.clock = Some(false);
+        result.screen = Some(false);
+        let findings = probe_findings(&result, false);
+        assert_eq!(status(&findings, ".NET"), Status::Failed);
+        assert_eq!(status(&findings, "Graphics"), Status::Failed);
+        assert_eq!(status(&findings, "Clock"), Status::Warning);
+        assert_eq!(status(&findings, "Screen"), Status::Warning);
+    }
+
+    #[test]
+    fn a_failed_probe_fails_rust_programs_and_marks_the_rest_unchecked() {
+        let findings = probe_failure_findings(&Error::message("a library is missing"));
+        let loader = findings.iter().find(|finding| finding.name == "ELF loader").unwrap();
+        assert_eq!(loader.status, Status::Failed);
+        assert_eq!(loader.text, "a library is missing");
+        for name in ["TV", ".NET", "Space", "Clock", "Screen", "Libraries", "Graphics"] {
+            assert_eq!(status(&findings, name), Status::NotChecked, "{name}");
+        }
+        assert!(require(&findings).is_err());
     }
 
     #[test]

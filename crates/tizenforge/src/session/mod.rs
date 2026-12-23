@@ -340,6 +340,11 @@ pub trait Host {
     fn exists(&self, remote: &str) -> Result<bool> {
         Ok(self.read(&format!("[ -e {} ] && echo yes || echo no", quote(remote)))?.trim() == "yes")
     }
+    /// Returns the size of a TV file in bytes.
+    fn size(&self, remote: &str) -> Result<Option<u64>> {
+        let output = self.read(&format!("wc -c < {} 2>/dev/null || true", quote(remote)))?;
+        Ok(output.trim().parse().ok())
+    }
     /// Returns whether each path exists on the TV.
     fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
         paths.iter().map(|path| self.exists(path)).collect()
@@ -379,6 +384,10 @@ impl Host for Session {
 
     fn exists(&self, remote: &str) -> Result<bool> {
         Session::exists(self, remote)
+    }
+
+    fn size(&self, remote: &str) -> Result<Option<u64>> {
+        Ok(Session::stat(self, remote)?.map(|stat| u64::from(stat.size)))
     }
 
     fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {

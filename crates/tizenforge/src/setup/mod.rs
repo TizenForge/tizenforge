@@ -1399,9 +1399,9 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     let address = connect(address, options)?;
     crate::config::save_host(&address)?;
     println!();
-    println!("Checking the TV. This installs nothing");
-    let mut findings = check::run(&Session::new(address.clone()));
-    // Setup tests root itself after these checks.
+    println!("Checking the TV over SDB. This installs nothing");
+    let mut findings = check::run_quick(&Session::new(address.clone()));
+    // Setup tests root itself after these checks. The probe app runs before the package steps.
     findings.retain(|finding| finding.status != check::Status::NotChecked);
     check::print(&findings);
     check::require(&findings)?;
@@ -1562,6 +1562,7 @@ fn show_app(host: &dyn Host, package: &str, app: &str) {
 }
 
 fn run_probe(host: &dyn Host) -> Result<()> {
+    println!("Checking that TizenForge apps can run on the TV");
     let result = probe::run(host)?;
     println!(
         "  {} The probe app runs on the TV. {} libraries and {} functions are available.",

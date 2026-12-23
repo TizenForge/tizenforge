@@ -34,7 +34,7 @@ To test only if the TV is compatible, run this optional command.
 ./tizenforge check
 ```
 
-This uses the TV’s developer connection (SDB). It needs no root, installs no app and changes no TV settings. Read any warnings. Even “Ready” leaves the signing certificate and root untested. You can stop here and [turn off Developer Mode](docs/compatibility.md#disconnect-your-pc).
+This uses the TV’s developer connection (SDB). It needs no root. It installs a small probe app, runs it and removes it again. It changes no TV settings. Read any warnings. Even “Ready” leaves the signing certificate and root untested. You can stop here and [turn off Developer Mode](docs/compatibility.md#disconnect-your-pc).
 
 ## Install an Android app
 
