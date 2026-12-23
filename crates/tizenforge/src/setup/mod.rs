@@ -89,7 +89,8 @@ impl Step {
     fn id(&self) -> String {
         match self {
             Step::Info => "info".into(),
-            Step::Root => "root".into(),
+            // The package `root` has a step of its own.
+            Step::Root => "root-access".into(),
             Step::Package(package) => package.name.clone(),
             Step::Home => "home".into(),
             Step::Keys(package) => format!("{}-keys", package.name),
@@ -932,7 +933,7 @@ fn connect(mut address: String, options: &Options) -> Result<String> {
 
 /// True when the TV has an earlier setup, also an interrupted one. A setup that was removed does not count.
 fn has_setup(record: &Record) -> bool {
-    let started = record.steps.iter().any(|entry| !matches!(entry.step.as_str(), "sdb" | "info" | "root"));
+    let started = record.steps.iter().any(|entry| !matches!(entry.step.as_str(), "sdb" | "info" | "root" | "root-access"));
     let removed = record.open_changes().is_empty() && record.steps.iter().any(|entry| entry.state == State::Reverted);
     started && !removed
 }
@@ -1857,7 +1858,7 @@ mod tests {
     #[test]
     fn the_first_root_run_has_no_home_step_before_root() {
         let ids: Vec<String> = bootstrap_steps().iter().map(Step::id).collect();
-        assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "root"]);
+        assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "root-access"]);
         assert!(!ids.iter().any(|id| id == "home"), "{ids:?}");
     }
 

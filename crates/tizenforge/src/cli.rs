@@ -63,7 +63,7 @@ pub enum Commands {
         /// Do not use root. Leaves out the tools that need it
         #[arg(long)]
         no_root: bool,
-        /// Tools with commas: firewall,ssh-root,atl or none
+        /// Tools: firewall,ssh-user,ssh-root,atl or none
         #[arg(long, value_delimiter = ',', value_name = "TOOLS")]
         with: Option<Vec<String>>,
         /// ask, continue, stop or rollback
