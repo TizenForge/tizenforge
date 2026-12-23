@@ -1286,6 +1286,8 @@ enum Ended {
     RootReady(String),
 }
 
+/// The exit code when the user must restart the TV and run setup again.
+const EXIT_RESTART: i32 = 3;
 const RESTART_STEPS: &str = "Hold the power button of the remote until the logo shows. Standby is not a restart.";
 /// The time for the user to restart the TV.
 const RESTART_WAIT: Duration = Duration::from_secs(30 * 60);
@@ -1366,7 +1368,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
                 println!("Restart the TV now. {RESTART_STEPS}");
                 if !interactive() {
                     println!("Then run the same command again to finish the setup.");
-                    return Ok(0);
+                    return Ok(EXIT_RESTART);
                 }
                 println!("Setup continues after the restart. If you stop it here, run `tizenforge setup` later.");
                 let started = Instant::now();

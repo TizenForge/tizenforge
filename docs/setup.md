@@ -61,6 +61,23 @@ Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their 
 
 `--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and it adds no optional package unless `--with` names it.
 
+## Set up from a script or an agent
+
+Setup needs no terminal. Give all answers as options:
+
+```sh
+tizenforge setup 192.0.2.50 --yes --with firewall,ssh-user --ssh-key ~/.ssh/id_ed25519.pub --on-failure stop
+```
+
+Without `--ssh-key`, setup copies all public keys that it finds in `~/.ssh`. The exit code gives the result:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Setup is complete. |
+| 1 | Setup stopped. The output gives the cause. |
+| 2 | An option is wrong. |
+| 3 | The first part is complete. A person must hold the power button of the remote until the TV restarts. Then run the same command again. |
+
 ## Set up without root
 
 ```sh
