@@ -114,23 +114,14 @@
         pkgs:
         let
           system = pkgs.stdenv.hostPlatform.system;
-          loaderLib = loader.libs.${system} or loader.lib;
           loaderPackages = loader.packages.${system};
           rootPackages = root.packages.${system};
           platformSetup = platformSetupFor pkgs;
           bootSetup = rootSetupFor pkgs + sdbSetupFor pkgs;
-          tizenforge-home-control = pkgs.callPackage ./crates/tizenforge-home-control/package.nix {
-            inherit (loaderPackages) rustc-cross;
-            inherit (loaderLib) tv toolchain;
-            inherit platformSetup bootSetup cargoLock;
-          };
           payload = pkgs.runCommand "tizenforge-payload" { } ''
-            mkdir -p $out/res/app
+            mkdir -p $out
             cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
             cp ${rootPackages.root-payload}/libtfloader.so $out/
-            cp ${rootPackages.root-payload}/libtizenforge_root_archive.so $out/res/app/
-            cp ${rootPackages.root-payload}/libtizenforge_root_session.so $out/res/app/
-            cp ${tizenforge-home-control}/libtizenforge_home_control.so $out/res/app/
             mkdir -p $out/sign
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/author.p12 $out/sign/
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/distributor.p12 $out/sign/
@@ -153,7 +144,6 @@
         {
           inherit
             pkgs
-            tizenforge-home-control
             payload
             ;
           tizenforge = packageWith { };
@@ -166,7 +156,6 @@
               cargoLock
               ;
             licenseScript = "${loader}/nix/licenses/third-party.py";
-            rootMetadata = rootPackages.root-payload.metadata;
           };
         };
       outputsFor =
@@ -175,7 +164,6 @@
           pkgs = nixpkgs.legacyPackages.${system};
           built = buildFor pkgs;
           inherit (built)
-            tizenforge-home-control
             payload
             tizenforge
             tizenforge-static
@@ -191,30 +179,6 @@
             doCheck = false;
             installPhase = "mkdir -p $out";
           };
-          tizenforge-home-control-tests = loader.packages.${system}.rustc-cross.rustPlatform.buildRustPackage {
-            pname = "tizenforge-home-control-tests";
-            version = "0.2.0";
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [
-                ./Cargo.toml
-                ./Cargo.lock
-                ./crates
-              ];
-            };
-            inherit cargoLock;
-            cargoBuildFlags = [
-              "--package"
-              "tizenforge-home-control"
-            ];
-            cargoTestFlags = [
-              "--package"
-              "tizenforge-home-control"
-            ];
-            postPatch = platformSetupFor pkgs + rootSetupFor pkgs + sdbSetupFor pkgs;
-            doCheck = true;
-            installPhase = "mkdir -p $out";
-          };
         in
         {
           packages.${system} = {
@@ -225,15 +189,12 @@
               tizenforge-clippy
               ;
             tizenforge-payload = payload;
-            inherit tizenforge-home-control;
           };
 
           checks.${system} = {
             inherit
               tizenforge
               tizenforge-clippy
-              tizenforge-home-control
-              tizenforge-home-control-tests
               ;
           };
 

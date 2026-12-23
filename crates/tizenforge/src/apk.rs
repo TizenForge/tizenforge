@@ -19,16 +19,45 @@ const BUILD_ID: &str = "unsigned/shared/res/build-id";
 /// The package ID of a wrapper is the Android package name. A wrapper has its APK as `shared/res/app/<package ID>.apk`.
 const WRAPPERS_SCRIPT: &str = r#"for d in /opt/usr/apps/*; do p=${d##*/}; [ -f "$d/shared/res/app/$p.apk" ] && echo "$p"; done; true"#;
 
+fn wrapper_apk(package: &str) -> String {
+    format!("/opt/usr/apps/{package}/shared/res/app/{package}.apk")
+}
+
 /// Returns true when the package is the wrapper of an Android app.
 pub fn is_wrapper(host: &dyn Host, package: &str) -> Result<bool> {
-    let apk = format!("/opt/usr/apps/{package}/shared/res/app/{package}.apk");
-    Ok(host.run(&format!("[ -f {} ] && echo wrapper; true", q(&apk)), 30, false)?.trim() == "wrapper")
+    host.exists(&wrapper_apk(package))
+}
+
+/// The app IDs in the output of `shell:0 applist`.
+pub(crate) fn parse_applist(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split('\t').map(str::trim).filter(|field| !field.is_empty()).collect();
+        let [_, second] = fields.as_slice() else { continue };
+        if !second.starts_with('\'') || !second.ends_with('\'') {
+            continue;
+        }
+        let id = second.trim_matches('\'');
+        if crate::validate::valid_id(id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
 }
 
 /// The package IDs of the Android apps on the TV.
 pub fn wrappers(host: &dyn Host) -> Result<Vec<String>> {
-    let output = if host.has_root()? { host.run(WRAPPERS_SCRIPT, 30, true)? } else { host.read(WRAPPERS_SCRIPT)? };
-    Ok(output.lines().map(str::trim).filter(|id| crate::validate::valid_id(id)).map(str::to_string).collect())
+    if host.has_root()? {
+        let output = host.run(WRAPPERS_SCRIPT, 30, true)?;
+        return Ok(output.lines().map(str::trim).filter(|id| crate::validate::valid_id(id)).map(str::to_string).collect());
+    }
+    let text = host.sdb_service("shell:0 applist", 30)?;
+    let mut ids = parse_applist(&text);
+    ids.sort();
+    ids.dedup();
+    let paths: Vec<String> = ids.iter().map(|id| wrapper_apk(id)).collect();
+    let present = host.exist_many(&paths)?;
+    Ok(ids.into_iter().zip(present).filter_map(|(id, yes)| yes.then_some(id)).collect())
 }
 
 fn has_apk_extension(path: &Path) -> bool {
@@ -301,8 +330,19 @@ pub struct ApkResult {
     pub runtime_installed: bool,
 }
 
-/// Makes the wrapper of an APK and its split APKs on this PC, and installs it. This needs no root and no Nix.
+fn require_root(host: &dyn Host) -> Result<()> {
+    if host.has_root()? {
+        return Ok(());
+    }
+    Err(Error::message(format!(
+        "an Android app install reads files and the package database of the TV, so it needs root over SSH (Root):\n  {}",
+        crate::hint::again(&["--root"])
+    )))
+}
+
+/// Makes the wrapper of an APK and its split APKs on this PC, and installs it. This needs root and no Nix.
 pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, confirm: Option<Confirm>) -> Result<ApkResult> {
+    require_root(host)?;
     let app = crate::apk_build::open(apks)?;
     let info = app.info();
     crate::install::validate_package_id(&info.package)?;
@@ -341,6 +381,7 @@ pub struct RuntimeState {
 
 /// Installs the ATL runtime package when the TV has no runtime or another build.
 pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>) -> Result<RuntimeState> {
+    require_root(host)?;
     let tv = host.read(&build_id_script())?;
     let installed = runtime_needs_install(&tv, &runtime.build_id);
     if installed {
@@ -352,6 +393,7 @@ pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>
 
 /// Builds the wrapper TPK and the runtime, and installs the runtime if necessary. Returns the wrapper TPK.
 pub fn prepare(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>, extra: &[String]) -> Result<(PathBuf, RuntimeState)> {
+    require_root(host)?;
     let cwd = std::env::current_dir()?;
     let atl = resolve_flake_ref(atl, &cwd);
     let wrapper = build_wrapper(&atl, apk, extra)?;
@@ -528,5 +570,11 @@ mod tests {
         assert_eq!(single_tpk(std::slice::from_ref(&out), "x").unwrap(), out.join("a.tpk"));
         fs::write(out.join("b.tpk"), "").unwrap();
         assert!(single_tpk(&[out], "x").unwrap_err().to_string().contains("builds 2"));
+    }
+
+    #[test]
+    fn applist_gives_the_app_ids() {
+        let text = "\tApplication List for user 5001\n\t Name \t AppID \n\t=================================================\n\t'F-Droid'\t 'org.fdroid.fdroid'\n\t'SSH (Root)'\t 'io.github.tizenforge.sshd.root.ui'\n\t'bad id'\t 'not a valid id'\n";
+        assert_eq!(parse_applist(text), ["org.fdroid.fdroid", "io.github.tizenforge.sshd.root.ui"]);
     }
 }

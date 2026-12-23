@@ -3,7 +3,7 @@
 use super::manifest::Package;
 use super::tv::{self, TESTED_FIRMWARE};
 use crate::error::{Error, Result};
-use crate::paths::{PARSER_DB, SDK_TMP};
+use crate::paths::{PARSER_DB, ROOT_HOOK, SDK_TMP};
 use crate::session::{Host, quote as q};
 use rand_core::{OsRng, RngCore};
 use std::collections::HashMap;
@@ -34,7 +34,6 @@ const LIBRARIES: &[&str] = &[
     "libcapi-appfw-app-manager.so.0",
 ];
 const ROOT: &str = "Root";
-const ROOT_HOOK_PATH: &str = "/opt/etc/parseinfo.sh";
 const ROOT_HOOK_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
 const STATUS_BEGIN: &str = "__TIZENFORGE_ROOT_STATUS_BEGIN__";
 const STATUS_END: &str = "__TIZENFORGE_ROOT_STATUS_END__";
@@ -80,7 +79,7 @@ impl Finding {
         match self.name {
             "Commands" => (
                 "Run a command",
-                "Disconnect the TV from power for 30 seconds, then try again. Rules of a removed firewall can block the output until then",
+                "Restart the TV with a long press of the power button, then try again. Rules of a removed firewall can block the output until then",
             ),
             "Upload" => ("Upload a file", RESTART),
             "Installer" => ("App installer", RESTART),
@@ -148,7 +147,7 @@ pub fn summary(findings: &[Finding]) -> String {
         return format!("Not supported: TizenForge does not work on this TV. Failed: {}.", failed.join(", "));
     }
     match (has(Status::Failed), has(Status::Warning)) {
-        (true, _) => "Ready for Android apps. SSH (Root), Firewall and the full setup do not work, because the root session did not start.",
+        (true, _) => "Ready for Android apps. SSH (Root), Firewall and the full setup do not work, because the root service did not start.",
         (false, true) => "Ready, with warnings.",
         (false, false) => "Ready.",
     }
@@ -321,9 +320,50 @@ pub fn run_with_root(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
 }
 
 fn run_for(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding> {
+    match host.has_root() {
+        Ok(true) => run_over_ssh(host, android, root_requested),
+        Ok(false) => run_over_sdb(host, root_requested),
+        Err(error) => run_over_sdb_with_root_error(host, root_requested, error),
+    }
+}
+
+fn run_over_sdb(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
+    run_sdb_findings(host, root_requested, None)
+}
+
+fn run_over_sdb_with_root_error(host: &dyn Host, root_requested: bool, error: Error) -> Vec<Finding> {
+    run_sdb_findings(host, root_requested, Some(error))
+}
+
+fn run_sdb_findings(host: &dyn Host, root_requested: bool, root_error: Option<Error>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match host.sdb_service("shell:0 getduid", 30) {
+        Ok(text) if !text.trim().is_empty() => findings.push(Finding::new("Commands", Status::Passed, "SDB answers")),
+        Ok(_) => findings.push(Finding::new("Commands", Status::Failed, "the TV gives no answer over SDB")),
+        Err(error) => findings.push(Finding::new("Commands", Status::Failed, error.to_string())),
+    }
+    if findings[0].status == Status::Failed {
+        return findings;
+    }
+    findings.push(Finding::new("Upload", Status::NotChecked, "needs SSH (Root)"));
+    findings.push(Finding::new("TV", Status::NotChecked, "needs SSH (Root)"));
+    findings.push(installer(host));
+    findings.push(Finding::new(".NET", Status::NotChecked, "needs SSH (Root)"));
+    findings.push(Finding::new("System", Status::NotChecked, "needs SSH (Root)"));
+    findings.push(Finding::new("ELF loader", Status::NotChecked, "needs SSH (Root)"));
+    findings.push(match root_error {
+        Some(error) if root_requested => Finding::new(ROOT, Status::Failed, error.to_string()),
+        Some(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
+        None if root_requested => Finding::new(ROOT, Status::Failed, "SSH (Root) did not log in"),
+        None => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
+    });
+    findings
+}
+
+fn run_over_ssh(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     match host.read("echo tizenforge-$((40 + 2))") {
-        Ok(text) if text.trim() == "tizenforge-42" => findings.push(Finding::new("Commands", Status::Passed, "runs over SDB")),
+        Ok(text) if text.trim() == "tizenforge-42" => findings.push(Finding::new("Commands", Status::Passed, "runs over SSH (Root)")),
         Ok(_) => findings.push(Finding::new("Commands", Status::Failed, "the TV gives no output for a command")),
         Err(error) => findings.push(Finding::new("Commands", Status::Failed, error.to_string())),
     }
@@ -373,7 +413,7 @@ fn root_status_script() -> String {
         "echo {STATUS_BEGIN}; cat {} 2>/dev/null; echo {STATUS_END}; if grep -q {marker} {hook} 2>/dev/null; then echo hook=yes; else echo hook=no; fi; echo \"now=$(date +%s)\"",
         q(service::STATUS_PATH),
         marker = q(ROOT_HOOK_MARKER),
-        hook = q(ROOT_HOOK_PATH),
+        hook = q(ROOT_HOOK),
     )
 }
 
@@ -457,7 +497,7 @@ fn root_service_problem(service: &RootService) -> Option<String> {
     }
 }
 
-// A check without `--root` must not start a root session.
+// A check without `--root` must not try SSH (Root).
 fn root(host: &dyn Host, requested: bool) -> Finding {
     let service = root_service(host);
     if let RootService::Active(status) = &service {
@@ -468,14 +508,14 @@ fn root(host: &dyn Host, requested: bool) -> Finding {
         Ok(true) => Finding::new(
             ROOT,
             Status::Passed,
-            if problem.is_some() { "the root session works, but the root service is not active" } else { "works" },
+            if problem.is_some() { "SSH (Root) works, but the root service is not active" } else { "SSH (Root) works" },
         ),
         Ok(false) if requested => Finding::new(
             ROOT,
             Status::Failed,
             match problem {
-                Some(problem) => format!("{problem}, and the root session did not start. The TV can need another root method"),
-                None => "the root session did not start. The TV can need another root method".into(),
+                Some(problem) => format!("{problem}, and SSH (Root) did not log in. The TV can need another root method"),
+                None => "SSH (Root) did not log in. The TV can need another root method".into(),
             },
         ),
         Ok(false) => match problem {
@@ -505,7 +545,6 @@ pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::SdkOutput;
 
     struct MockHost {
         home: std::result::Result<&'static str, &'static str>,
@@ -537,8 +576,20 @@ mod tests {
     }
 
     impl Host for MockHost {
-        fn run(&self, _script: &str, _timeout: u64, _check: bool) -> Result<String> {
-            Err(Error::message("the check must not use the root session"))
+        fn run(&self, script: &str, _timeout: u64, _check: bool) -> Result<String> {
+            if script.contains("/usr/sbin/ldconfig -p") {
+                return match self.home {
+                    Ok(_) => Ok("ok 18 120\n".to_string()),
+                    Err(error) => Ok(format!("err {error}\n")),
+                };
+            }
+            if script.starts_with("cat ") && script.contains("tizenforge-root/result-") {
+                return match self.home {
+                    Ok(state) => Ok(format!(r#"{{"ok":true,"state":{state}}}"#)),
+                    Err(error) => Ok(format!(r#"{{"ok":false,"error":"{error}"}}"#)),
+                };
+            }
+            Ok(String::new())
         }
 
         fn pull(&self, _remote: &str, _local: &str) -> Result<String> {
@@ -553,7 +604,10 @@ mod tests {
             Ok(())
         }
 
-        fn sdb_service(&self, _name: &str, _timeout: u64) -> Result<String> {
+        fn sdb_service(&self, name: &str, _timeout: u64) -> Result<String> {
+            if name == "shell:0 getduid" {
+                return Ok("TESTDUID\n".to_string());
+            }
             Ok(String::new())
         }
 
@@ -561,22 +615,21 @@ mod tests {
             self.root.map_err(Error::message)
         }
 
-        fn run_sdk(&self, _command: &str, _timeout: u64) -> Result<()> {
-            Ok(())
-        }
-
-        fn run_sdk_output(&self, command: &str, _timeout: u64) -> Result<SdkOutput> {
+        fn read(&self, command: &str) -> Result<String> {
             if command.contains(STATUS_BEGIN) {
-                return Ok(SdkOutput { output: root_status_output(&self.status, self.now), code: 0 });
+                return Ok(root_status_output(&self.status, self.now));
+            }
+            if command.contains("/usr/share/dotnet.tizen/netcoreapp/corerun") {
+                return Ok("yes\n".into());
             }
             if command.contains("--list-runtimes") {
-                return Ok(SdkOutput { output: "Microsoft.NETCore.App 6.0.9 [/usr/share/dotnet]\n__tizenforge_exit:0\n".into(), code: 0 });
+                return Ok("Microsoft.NETCore.App 6.0.9 [/usr/share/dotnet]\n__tizenforge_exit:0\n".into());
             }
             let output = match self.home {
                 Ok(state) => format!(r#"{{"ok":true,"state":{state}}}"#),
                 Err(error) => format!(r#"{{"ok":false,"error":"{error}"}}"#),
             };
-            Ok(SdkOutput { output, code: 0 })
+            Ok(output)
         }
 
         fn reachable(&self, _timeout: u64) -> bool {
@@ -631,18 +684,14 @@ mod tests {
         assert_eq!(finding.text, "the root service has no heartbeat for 60 s");
         let finding = root(&stale, true);
         assert_eq!(finding.status, Status::Failed);
-        assert!(
-            finding.text.starts_with("the root service has no heartbeat for 60 s, and the root session did not start"),
-            "{}",
-            finding.text
-        );
+        assert!(finding.text.starts_with("the root service has no heartbeat for 60 s, and SSH (Root) did not log in"), "{}", finding.text);
         let wrong_uid = MockHost { status: status_body(5001, 4242, NOW - 10, NOW), ..Default::default() };
         let finding = root(&wrong_uid, false);
         assert_eq!(finding.status, Status::Warning);
         assert_eq!(finding.text, "the root status has uid 5001");
         let finding = root(&MockHost { root: Ok(true), status: stale.status, ..Default::default() }, false);
         assert_eq!(finding.status, Status::Passed);
-        assert_eq!(finding.text, "the root session works, but the root service is not active");
+        assert_eq!(finding.text, "SSH (Root) works, but the root service is not active");
     }
 
     #[test]
@@ -809,6 +858,6 @@ mod tests {
         assert!(std::process::Command::new("sh").args(["-n", "-c", &status]).status().unwrap().success());
         assert!(status.contains(service::STATUS_PATH), "{status}");
         assert!(status.contains(ROOT_HOOK_MARKER), "{status}");
-        assert!(status.contains(ROOT_HOOK_PATH), "{status}");
+        assert!(status.contains(ROOT_HOOK), "{status}");
     }
 }

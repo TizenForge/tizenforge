@@ -43,10 +43,15 @@ pub fn parse_info(text: &str) -> TvInfo {
     }
 }
 
-/// Reads the identity as the SDK user, so it needs no root.
+/// Reads the identity of the TV. Without SSH (Root), only the architecture is readable over SDB.
 pub fn read_info(host: &dyn Host) -> Result<TvInfo> {
-    let output = host.run_sdk_output(INFO_SCRIPT, 60)?;
-    Ok(parse_info(&output.output))
+    match host.read(INFO_SCRIPT) {
+        Ok(output) => Ok(parse_info(&output)),
+        Err(root_error) => match host.sdb_service("shell:0 uname", 30) {
+            Ok(arch) if !arch.trim().is_empty() => Ok(TvInfo { board: arch.trim().to_string(), ..Default::default() }),
+            _ => Err(root_error),
+        },
+    }
 }
 
 /// Reads the DUID with the SDB shell, which needs no root.
@@ -143,10 +148,7 @@ fn instructions(link: Link, host: &str, pc: Option<&str>) -> Vec<String> {
         "Read the saved address. If its numbers are in reverse order, set the menu language of the TV to English and enter it again."
             .into(),
     );
-    steps.push(
-        "Restart the TV: hold the power button of the remote until the logo shows, or unplug the TV for 30 seconds. Standby is not a restart."
-            .into(),
-    );
+    steps.push("Restart the TV: hold the power button of the remote until the logo shows. Standby is not a restart.".into());
     steps
 }
 

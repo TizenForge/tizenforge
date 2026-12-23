@@ -13,17 +13,17 @@ Turn on [Developer Mode](setup.md#before-you-start) before running the check. Th
 | Not supported | Stop and review the failed checks. |
 | The connection fails | Check both addresses, restart the TV and follow the [connection guide](setup.md#connection-problems). |
 
-For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`. The check reads the status file of the persistent TizenForge Root service. It also tries to start a temporary root session when the service is not active. The certificate remains untested. If only root fails, the command returns exit code 1. The Android checks passed, so you can still try a compatible app. Skip the features that need root.
+For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`. The check reads the status file of the persistent TizenForge Root service over SSH (Root). It also tests SSH (Root) on port 22. The certificate remains untested. If only root fails, the command returns exit code 1. The Android checks passed, so you can still try a compatible app. Skip the features that need root.
 
 ## What we have tested
 
 | Area | Evidence and limits |
 | --- | --- |
 | Android apps | SmartTube ran on the test TV. Most app tests did not include signing in. Google Play Services and 64-bit-only builds are unsupported. |
-| Launcher alone | With System removed, switching Home in both directions and updating Launcher worked without root. Launcher opened after a restart. After a stop, it reopened with one press of Home. |
+| Launcher alone | With System removed, switching Home in both directions and updating Launcher worked. Launcher opened after a restart. After a stop, it reopened with one press of Home. Home control uses the TizenForge root TFR1 helper when root is available. Without root, System uses the redirect method. |
 | Check | An unreachable address produced connection guidance and exit code 1. A unit test covers failure of root alone. |
 | SSH installation | The interactive accept and cancel paths and the noninteractive prompt path were tested on the TV. |
-| Full setup | A second setup kept installed packages and restored the missing strace package. This test covered a repeat installation. |
+| Full setup | On the tested firmware, a second setup kept installed packages and restored the missing strace package. Newer firmware blocks the SDK command shell, so TizenForge uses SSH (Root) for file reads and commands. |
 | Add-ons | HDMI Passthrough still needs a receiver test. USB Ethernet still needs an adapter test. |
 
 Use the [Android guide](run.md#android-apps) for package requirements. A successful check alone cannot establish that an app will sign in or play protected video.

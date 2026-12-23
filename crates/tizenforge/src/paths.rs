@@ -12,7 +12,13 @@ pub const INSTALLER_LOG: &str = "/opt/var/log/appfw/app-installers";
 pub const MARKER_DIR: &str = "/opt/usr/share/systemd/system";
 pub const CA_BUNDLE: &str = "/opt/data/cert/vdca.pem";
 pub const KEY_NODE: &str = "/dev/input/event1";
-pub const HOME_KEY: &str = "db/appfw/home_appid";
+/// The boot hook and the saved copy of the vendor hook.
+pub const ROOT_HOOK: &str = "/opt/etc/parseinfo.sh";
+pub const ROOT_BACKUP: &str = "/home/owner/apps_rw/io.github.tizenforge.root/data/tizenforge-parseinfo.sh.vendor";
+/// The Home helper folder over SSH (Root), over SSH (User), and the status file of the root service.
+pub const ROOT_HELPER_DIR: &str = "/opt/etc/tizenforge-root";
+pub const HOME_HELPER_DIR: &str = "/home/owner/share/tmp/sdk_tools/tizenforge-home";
+pub const ROOT_STATUS: &str = "/opt/usr/home/owner/share/tizenforge-root.status";
 
 pub fn cache_root() -> PathBuf {
     if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {

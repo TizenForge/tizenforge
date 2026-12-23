@@ -12,7 +12,6 @@
   python3,
   spdx-license-list-data,
   licenseScript,
-  rootMetadata,
 }:
 let
   target =
@@ -80,8 +79,7 @@ stdenv.mkDerivation {
     cargo metadata --offline --format-version 1 --filter-platform ${target.triple} > metadata.json
     python3 ${licenseScript} collect metadata.json collected
     python3 ${licenseScript} write ${spdx-license-list-data.text}/text $licenses/THIRD-PARTY.txt \
-      collected:tizenforge,tizenforge-home-control \
-      ${rootMetadata}:tizenforge-root-archive,tizenforge-root-session
+      collected:tizenforge
     tar -xOf ${cc.libc.src} --wildcards '*/COPYRIGHT' > $licenses/musl-COPYRIGHT
     cp ${rust}/share/doc/rust/COPYRIGHT-library.html $licenses/rust-std.html
     runHook postInstall

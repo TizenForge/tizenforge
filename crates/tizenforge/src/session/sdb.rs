@@ -25,21 +25,6 @@ pub fn sync_push(host: &str, sdb: &Sdb, data: &[u8], remote: &str, mode: u32) ->
     sdb.sync_push(data, remote, mode).map_err(|error| Error::link(host, error))
 }
 
-/// Runs a command through the SDB appinstall path.
-pub fn execute_sdk(host: &str, sdb: &Sdb, command: &str) -> Result<()> {
-    sdb.execute_sdk(command).map(|_| ()).map_err(|error| Error::link(host, error))
-}
-
-/// Runs a command through the SDB appinstall path with a timeout.
-pub fn execute_sdk_timeout(host: &str, sdb: &Sdb, command: &str, timeout: Duration) -> Result<()> {
-    sdb.execute_sdk_with_timeout(command, timeout).map(|_| ()).map_err(|error| Error::link(host, error))
-}
-
-/// Runs a command through the SDB appinstall path and returns captured output.
-pub fn execute_sdk_output(host: &str, sdb: &Sdb, command: &str, timeout: Duration) -> Result<Vec<u8>> {
-    sdb.execute_sdk_with_output_timeout(command, timeout).map(|(_, output)| output).map_err(|error| Error::link(host, error))
-}
-
 /// Reads a named SDB service until it closes or the deadline passes.
 pub fn read_service(host: &str, sdb: &Sdb, service: &str, deadline: Instant) -> Result<String> {
     let stream = open_stream(host, sdb, service)?;
@@ -76,6 +61,35 @@ impl<'a> StreamIo<'a> {
     /// Writes all bytes to the stream.
     pub fn write_all(&self, data: &[u8]) -> Result<()> {
         self.stream.write(data).map_err(|error| Error::link(self.host, error))
+    }
+
+    /// Reads one line, without its newline, up to `limit` bytes.
+    pub fn read_line(&mut self, limit: usize) -> Result<String> {
+        loop {
+            if let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
+                let mut line: Vec<u8> = self.buffer.drain(..=position).collect();
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                return Ok(String::from_utf8_lossy(&line).into_owned());
+            }
+            if self.buffer.len() > limit {
+                return Err(Error::link(self.host, "SDB line is too long"));
+            }
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::link(self.host, "SDB total deadline exceeded"));
+            }
+            match self.stream.next_event(remaining) {
+                Ok(Some(SdbStreamEvent::Data(data))) => self.buffer.extend_from_slice(&data),
+                Ok(Some(SdbStreamEvent::Closed)) => {
+                    return Err(Error::link(self.host, "Stream ended before the complete line"));
+                }
+                Ok(None) => return Err(Error::link(self.host, "SDB total deadline exceeded")),
+                Err(error) => return Err(Error::link(self.host, error)),
+            }
+        }
     }
 
     /// Reads exactly `count` bytes from the stream before the deadline.

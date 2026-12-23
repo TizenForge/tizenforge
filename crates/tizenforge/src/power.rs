@@ -304,9 +304,27 @@ where
     Err(Error::message(format!("the TV did not reboot within {timeout} s")))
 }
 
+fn reboot_failure(code: i32, stderr: &[u8]) -> Option<String> {
+    if code == 0 || code == 255 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(stderr);
+    Some(format!("the reboot command failed with exit code {}: {}", code, tail_chars(text.trim(), 300)))
+}
+
 pub fn reboot(session: &Session, timeout: u64) -> Result<String> {
     let before = boot_id(session)?;
-    session.run("nohup sh -c 'sleep 2; reboot' >/dev/null 2>&1 &", 30, true)?;
+    session.run("command -v reboot >/dev/null", 20, true)?;
+    match session.run_output("reboot", 10) {
+        Ok(output) => {
+            if let Some(message) = reboot_failure(output.code, &output.stderr) {
+                return Err(Error::message(message));
+            }
+        }
+        // The TV can hold the SSH connection open while it stops its services.
+        Err(error) if error.to_string().contains("timed out") => {}
+        Err(error) => return Err(error),
+    }
     let start = Instant::now();
     wait_for_reboot(timeout, &before, || start.elapsed().as_secs_f64(), std::thread::sleep, || boot_id(session), || health(session))
 }
@@ -436,6 +454,14 @@ mod tests {
         .unwrap();
         assert_eq!(result, "ok");
         assert_eq!(*calls.borrow(), 1);
+    }
+
+    #[test]
+    fn a_failed_reboot_command_is_reported() {
+        assert_eq!(reboot_failure(0, b""), None);
+        assert_eq!(reboot_failure(255, b""), None);
+        let message = reboot_failure(127, b"sh: reboot: not found\n").unwrap();
+        assert!(message.contains("exit code 127") && message.contains("not found"), "{message}");
     }
 
     #[test]

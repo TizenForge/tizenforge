@@ -153,6 +153,13 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
     let mut checks: Vec<String> = findings.iter().map(|finding| finding.line()).collect();
     checks.push(crate::setup::check::summary(&findings));
     section(text, "Checks", &checks.join("\n"));
+    let has_root = session.has_root().unwrap_or(false);
+    if !has_root {
+        section(text, "TizenForge packages", "needs root access. `tizenforge report --root` reads them");
+        section(text, "Home app", "needs root access. `tizenforge report --root` reads it");
+        section(text, "Logs", "none, because the report has no root access. `tizenforge report --root` adds the logs");
+        return;
+    }
     let query = "select package, package_version from package_info where package like 'io.github.tizenforge.%' order by package";
     let packages =
         session.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(query))).unwrap_or_else(|error| format!("cannot read them: {error}"));
@@ -162,10 +169,6 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         .map(|state| serde_json::to_string_pretty(&state).unwrap_or_default())
         .unwrap_or_else(|error| format!("cannot read it: {error}"));
     section(text, "Home app", &home);
-    if !session.has_root().unwrap_or(false) {
-        section(text, "Logs", "none, because the report has no root access. `tizenforge report --root` adds the logs");
-        return;
-    }
     let logs = session.run(&log_script(), 120, false).unwrap_or_else(|error| format!("cannot read them: {error}"));
     section(text, "Logs", &logs);
 }

@@ -40,10 +40,10 @@ This uses the TV’s developer connection (SDB). It needs no root, installs no a
 Download the APK from its developer. Choose a 32-bit ARM build if offered. Replace `app.apk` with the file path.
 
 ```sh
-./tizenforge install app.apk
+./tizenforge install --root app.apk
 ```
 
-The first app also installs a shared Android runtime. Save the package ID from the output. Select the app on your TV and press **OK**. Apps that require Google Play Services will not work.
+An Android app install needs root on the TV, because tizenforge reads the installed apps and the free space. The first app also installs a shared Android runtime. Save the package ID from the output. Select the app on your TV and press **OK**. Apps that require Google Play Services will not work.
 
 **To remove one app**, use its package ID. This example removes SmartTube Stable.
 
@@ -63,7 +63,7 @@ After removing the last Android app, you can remove the shared runtime with `./t
 | Start Launcher and services together | [Full setup and removal](docs/setup.md) | Yes. [Without root](docs/setup.md#set-up-without-root), it has fewer functions |
 | Build a native TV app in Rust | [Platform SDK](https://github.com/TizenForge/platform) | No for a windowed app. Logs and remote control need root. |
 
-For a tool that requires root, `./tizenforge check --root` also tests the root session. Root gives full access to the TV. A restart ends the temporary session. Installed packages and startup settings persist.
+For a tool that requires root, `./tizenforge check --root` also tests SSH (Root). Root commands and file transfers use SSH (Root) on port 22. Installed packages and startup settings persist.
 
 For example, `./tizenforge install firewall` asks before using root to enable autostart on a new install. Answer **n** to cancel without installing anything. Answer **y** to install and enable autostart. Without a terminal, the tool prints the choices and stops. See [Root and autostart](docs/run.md#root-and-autostart).
 

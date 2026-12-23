@@ -166,14 +166,6 @@ mod tests {
             Ok(true)
         }
 
-        fn run_sdk(&self, _command: &str, _timeout: u64) -> Result<()> {
-            Ok(())
-        }
-
-        fn run_sdk_output(&self, _command: &str, _timeout: u64) -> Result<crate::session::SdkOutput> {
-            Ok(crate::session::SdkOutput { output: String::new(), code: 0 })
-        }
-
         fn reachable(&self, _timeout: u64) -> bool {
             true
         }

@@ -134,6 +134,28 @@ pub fn parse_selection(answer: &str, offered: &[&Package]) -> std::result::Resul
     Ok(selected)
 }
 
+/// Reads the numbers or the file names of the offered SSH public keys. An empty answer selects all.
+pub fn parse_key_selection(answer: &str, offered: &[std::path::PathBuf]) -> std::result::Result<Vec<std::path::PathBuf>, String> {
+    let words: Vec<&str> = answer.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|word| !word.is_empty()).collect();
+    if words.is_empty() {
+        return Ok(offered.to_vec());
+    }
+    let mut selected: Vec<std::path::PathBuf> = Vec::new();
+    for word in words {
+        let file = match word.parse::<usize>() {
+            Ok(number) => number.checked_sub(1).and_then(|index| offered.get(index)),
+            Err(_) => offered
+                .iter()
+                .find(|path| path.display().to_string() == word || path.file_name().and_then(|name| name.to_str()) == Some(word)),
+        };
+        let file = file.ok_or_else(|| format!("{word} is not in the list. Type numbers from 1 to {}.", offered.len()))?;
+        if !selected.contains(file) {
+            selected.push(file.clone());
+        }
+    }
+    Ok(selected)
+}
+
 /// Asks for a selection of the offered packages, and adds the packages that the selection needs.
 pub fn select(offered: &[&Package], present: &[String]) -> Result<Vec<String>> {
     println!();
@@ -172,6 +194,18 @@ mod tests {
         assert_eq!(parse_selection("ATL", &offered).unwrap(), ["atl"]);
         for wrong in ["0", "99", "1 nothing", "-1"] {
             assert!(parse_selection(wrong, &offered).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_key_selection_has_numbers_and_file_names() {
+        let offered: Vec<std::path::PathBuf> =
+            ["/home/user/.ssh/id_ed25519.pub", "/home/user/.ssh/id_rsa.pub"].map(std::path::PathBuf::from).to_vec();
+        assert_eq!(parse_key_selection("", &offered).unwrap(), offered);
+        assert_eq!(parse_key_selection("2, 1 2", &offered).unwrap(), [offered[1].clone(), offered[0].clone()]);
+        assert_eq!(parse_key_selection("id_rsa.pub", &offered).unwrap(), [offered[1].clone()]);
+        for wrong in ["0", "9", "nothing"] {
+            assert!(parse_key_selection(wrong, &offered).is_err(), "{wrong}");
         }
     }
 

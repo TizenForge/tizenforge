@@ -10,6 +10,8 @@ pub enum Error {
     Link(String),
     /// An install stops because only root can keep or turn on autostart. The user can answer `question` in a terminal.
     AutostartNeedsRoot { question: String, text: String },
+    /// Root setup wrote the boot hook and needs one TV restart to finish. This is the normal halfway point, not a failure.
+    RestartNeeded(String),
     /// A local file or socket operation failed.
     Io(std::io::Error),
 }
@@ -29,7 +31,9 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Message(text) | Error::Link(text) | Error::AutostartNeedsRoot { text, .. } => f.write_str(text),
+            Error::Message(text) | Error::Link(text) | Error::AutostartNeedsRoot { text, .. } | Error::RestartNeeded(text) => {
+                f.write_str(text)
+            }
             Error::Io(error) => write!(f, "{error}"),
         }
     }

@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::Path;
 #[cfg(test)]
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// Asks the user a question.
 pub type Confirm = fn(&str) -> Result<bool>;
@@ -228,6 +229,19 @@ fn set_service_flags(host: &dyn Host, apps: &[ManifestApp]) -> Result<()> {
     Ok(())
 }
 
+/// Turns on the boot flags of the installed package from its manifest.
+pub(crate) fn enable_boot_services(host: &dyn Host, package: &str) -> Result<()> {
+    validate_package_id(package)?;
+    let path = format!("/opt/usr/apps/{package}/tizen-manifest.xml");
+    let text = host.read(&format!("cat {}", q(&path)))?;
+    let apps = parse_tizen_manifest(&text)?;
+    let services: Vec<ManifestApp> = apps.into_iter().filter(|app| app.service && (app.on_boot || app.auto_restart)).collect();
+    if services.is_empty() {
+        return Ok(());
+    }
+    set_service_flags(host, &services)
+}
+
 fn prepare_data_dir(host: &dyn Host, package: &str) -> Result<()> {
     let path = format!("{}/{package}/data", crate::paths::APPS_RW);
     host.run(
@@ -309,9 +323,7 @@ fn choose_autostart(package: &str, services: &[ManifestApp], state: &BootState, 
             format!("{package} has a service that can start with the TV ({names}). Only root can turn this on.")
         };
         return Err(Error::AutostartNeedsRoot {
-            question: format!(
-                "{first}\nA restart ends the root session. Autostart stays on. Answer no to cancel the install.\nUse root and turn on autostart?"
-            ),
+            question: format!("{first}\nRoot access uses SSH (Root). Answer no to cancel the install.\nUse root and turn on autostart?"),
             text: format!(
                 "{first}\nTo use root:\n  {}\nTo install without autostart:\n  {}",
                 again(&["--root"]),
@@ -372,16 +384,38 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
     let mut state = BootState::default();
     let mut autostart = false;
     if !services.is_empty() {
-        state = boot_state(host, &package)?;
+        if root {
+            state = boot_state(host, &package)?;
+        }
         autostart = choose_autostart(&package, &services, &state, root, options)?;
     }
     let remote = format!("{INSTALL_DIR}/{package}.{kind}");
     let data = signed_bytes(path, options.sign_dir)?;
     host.push_to_sdk_tmp(&data, &remote, 0o644)?;
     let out = host.sdb_service(&format!("shell:0 vd_appinstall {} {}", q(&app_id), q(&remote)), 300)?;
-    let _ = host.run_sdk(&format!("rm -f {}", q(&remote)), 60);
     if !out.contains("install completed") {
         return Err(install_error(&out));
+    }
+    // Installing SSH (Root) ends its own service, which is the transport for root commands.
+    if root && package == "io.github.tizenforge.sshd.root" {
+        if let Some(service) = apps.iter().find(|app| app.service) {
+            host.sdb_service(&format!("appcmd:runapp:{}", service.app_id), 60)?;
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if host.has_root().unwrap_or(false) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        if !host.has_root().unwrap_or(false) {
+            return Err(Error::message(
+                "SSH (Root) did not start after its package reinstall. Open TizenForge SSH (Root) on the TV and check its authorized key, then try again",
+            ));
+        }
+    }
+    if root {
+        let _ = host.run(&format!("rm -f {}", q(&remote)), 60, false);
     }
     if root && apps.iter().any(|app| app.service) {
         prepare_data_dir(host, &package)?;
@@ -423,6 +457,9 @@ fn start_service(host: &dyn Host, app: &ManifestApp) -> Result<()> {
 
 /// Starts the Home app again when the install ended it. Startup is the Home app of the TV, but it only opens the app in its choice file.
 pub fn restore_home(host: &dyn Host) -> Result<()> {
+    if !host.has_root()? {
+        return Ok(());
+    }
     let script = format!(
         "{READ_HOME_APP}; a=$h; case \"$h\" in *.startup) c=$(cat {SYSTEM_DATA}/startup-home 2>/dev/null); a=${{c:-$h}};; esac; app_launcher -r \"$a\" 2>/dev/null | grep -q 'result: running' || echo \"home=$h\""
     );
@@ -433,7 +470,7 @@ pub fn restore_home(host: &dyn Host) -> Result<()> {
     Ok(())
 }
 
-/// Installs a package. When autostart needs root, this asks in a terminal and starts the root session only after a yes.
+/// Installs a package. When autostart needs root, this asks in a terminal and acquires root only after a yes.
 pub fn install_or_ask<H: Host>(host: &dyn Host, path: &Path, options: &Options, root: impl FnOnce() -> Result<H>) -> Result<String> {
     match (install(host, path, options), options.confirm) {
         (Err(Error::AutostartNeedsRoot { question, .. }), Some(ask)) => {
@@ -533,12 +570,25 @@ pub(crate) fn release_wifi_script() -> String {
 
 /// The installed packages with an ID that contains the text, for a user who types `smarttube`.
 fn similar_packages(host: &dyn Host, text: &str) -> Result<Vec<String>> {
-    let sql = format!("select package from package_info where package like {} order by package limit 5", sql_literal(&format!("%{text}%")));
-    let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
-    Ok(out.lines().map(str::trim).filter(|line| crate::validate::valid_id(line)).map(str::to_string).collect())
+    if host.has_root()? {
+        let sql =
+            format!("select package from package_info where package like {} order by package limit 5", sql_literal(&format!("%{text}%")));
+        let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
+        return Ok(out.lines().map(str::trim).filter(|line| crate::validate::valid_id(line)).map(str::to_string).collect());
+    }
+    let out = host.sdb_service("shell:0 applist", 30)?;
+    let mut ids: Vec<String> = crate::apk::parse_applist(&out).into_iter().filter(|id| id.contains(text)).collect();
+    ids.sort();
+    ids.dedup();
+    ids.truncate(5);
+    Ok(ids)
 }
 
-fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
+pub(crate) fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
+    if !host.has_root()? {
+        let info = host.sdb_service(&format!("appcmd:appinfo:{package}"), 60)?;
+        return Ok(info.lines().any(|line| line.trim() == "appcmd_exitcode:0"));
+    }
     let sql = format!("select 1 from package_info where package={}", sql_literal(package));
     let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
     Ok(out.trim() == "1")
@@ -658,21 +708,19 @@ mod tests {
             Ok(self.root)
         }
 
-        fn run_sdk(&self, _command: &str, _timeout: u64) -> Result<()> {
-            Ok(())
-        }
-
-        fn run_sdk_output(&self, command: &str, _timeout: u64) -> Result<crate::session::SdkOutput> {
-            let output = if command.contains("services-off") {
+        fn read(&self, script: &str) -> Result<String> {
+            let output = if script.contains("services-off") {
                 self.state.clone()
-            } else if command.contains("startup-home") {
+            } else if script.contains("startup-home") {
                 "home=org.example.home\n".to_string()
-            } else if command.contains("select 1 from package_info") {
-                self.run(command, 0, false)?
+            } else if script.contains("select 1 from package_info") {
+                self.run(script, 0, false)?
+            } else if script.contains("/opt/usr/apps/org.example.boot/tizen-manifest.xml") {
+                BOOT_TPK.to_string()
             } else {
                 String::new()
             };
-            Ok(crate::session::SdkOutput { output, code: 0 })
+            Ok(output)
         }
 
         fn reachable(&self, _timeout: u64) -> bool {
@@ -751,7 +799,7 @@ mod tests {
         assert!(error.contains("--root") && error.contains("--no-autostart"), "{error}");
         assert!(host.pushes.borrow().is_empty());
         let (result, host) = wgt_install(false, "service=AbCdE12345.svc|1\n", &Options::default());
-        assert!(result.unwrap_err().to_string().contains("turns this off"));
+        assert!(result.unwrap_err().to_string().contains("--root"));
         assert!(host.pushes.borrow().is_empty());
     }
 
@@ -786,11 +834,9 @@ mod tests {
     #[test]
     fn without_autostart_no_root_operation_runs() {
         let off = Options { autostart: Autostart::Off, ..Options::default() };
-        for (state, options) in [("", off), ("service=AbCdE12345.svc|0\n", Options::default())] {
-            let (result, host) = wgt_install(false, state, &options);
-            assert!(result.is_ok(), "{result:?}");
-            assert!(host.scripts().is_empty(), "{:?}", host.scripts());
-        }
+        let (result, host) = wgt_install(false, "", &off);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(host.scripts().is_empty(), "{:?}", host.scripts());
     }
 
     #[test]
@@ -929,8 +975,8 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         let scripts = host.scripts();
         let remote = format!("{INSTALL_DIR}/org.example.one.tpk");
-        assert!(scripts[0].contains("User::Pkg::org.example.one"), "{scripts:?}");
-        assert_eq!(scripts.len(), 1);
+        assert!(scripts.iter().any(|script| script.contains("User::Pkg::org.example.one")), "{scripts:?}");
+        assert!(scripts.iter().any(|script| script.contains(&format!("rm -f {remote}"))), "{scripts:?}");
         let pushes = host.pushes.borrow();
         assert_eq!(pushes.len(), 1);
         assert_eq!(pushes[0].0, fs::read(&path).unwrap());
@@ -952,7 +998,7 @@ mod tests {
     fn a_service_app_gets_its_data_folder() {
         let (_, host, _) = manifest_install("app_id[org.example.one.main] install completed\n", true, TPK, None);
         let scripts = host.scripts();
-        let script = &scripts[0];
+        let script = scripts.iter().find(|script| script.contains("/home/owner/apps_rw/org.example.one/data")).unwrap();
         assert!(script.contains("/home/owner/apps_rw/org.example.one/data"), "{script}");
         assert!(script.contains("chown owner:system_share"), "{script}");
         assert!(script.contains("chmod 2755"), "{script}");
@@ -964,7 +1010,7 @@ mod tests {
         let (result, host, _) = manifest_install("app_id[org.example.boot.svc] install completed\n", true, BOOT_TPK, None);
         assert!(result.is_ok(), "{result:?}");
         let scripts = host.scripts();
-        let sql = scripts[1].replace(r"'\''", "'");
+        let sql = scripts.iter().find(|script| script.contains("UPDATE package_app_info")).unwrap().replace(r"'\''", "'");
         assert!(
             sql.contains("UPDATE package_app_info SET app_onboot='true', app_autorestart='true' WHERE app_id='org.example.boot.svc'"),
             "{sql}"
@@ -1004,6 +1050,18 @@ mod tests {
         app.auto_restart = false;
         let script = start_script(&app);
         assert!(script.contains("successfully launched") && !script.contains("result: running"), "{script}");
+    }
+
+    #[test]
+    fn an_installed_package_gets_its_boot_flags_from_the_installed_manifest() {
+        let host = MockHost::new(&[]);
+        enable_boot_services(&host, "org.example.boot").unwrap();
+        let scripts = host.scripts();
+        let sql = scripts.iter().find(|script| script.contains("UPDATE package_app_info")).unwrap().replace(r"'\''", "'");
+        assert!(
+            sql.contains("UPDATE package_app_info SET app_onboot='true', app_autorestart='true' WHERE app_id='org.example.boot.svc'"),
+            "{sql}"
+        );
     }
 
     #[test]

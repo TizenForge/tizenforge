@@ -30,10 +30,10 @@ pub struct Args {
     pub command: Commands,
 }
 
-/// The commands without this flag use only SDB. Only `install` can start a root session, after a yes in the terminal.
+/// The commands without this flag use only SDB. Root operations use SSH (Root) on port 22.
 #[derive(clap::Args, Debug)]
 pub struct Root {
-    /// Allow full TV access until the next restart
+    /// Allow full TV access through SSH (Root)
     #[arg(long)]
     pub root: bool,
 }
@@ -114,7 +114,7 @@ pub enum Commands {
     },
     /// Install an Android app, a TV package or a TizenForge tool.
     #[command(
-        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, system-root,\npython3, strace, hdmi, usb-ethernet\n\nAndroid apps, Launcher and ssh-user need no root.\nssh-root, firewall, system-root, hdmi and usb-ethernet need root."
+        after_help = "Examples:\n  tizenforge install --root app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, system-root,\npython3, strace, hdmi, usb-ethernet\n\nLauncher and ssh-user need no root. Android apps need --root.\nssh-root, firewall, system-root, hdmi and usb-ethernet need root."
     )]
     Install {
         #[command(flatten)]
@@ -275,7 +275,7 @@ pub enum Commands {
     },
     /// Open a shell on the TV, with root if SSH (Root) runs.
     #[command(
-        after_help = "Examples:\n  tizenforge ssh\n  tizenforge ssh --user df -h\n\nFor the first connection, select Pair a device on the TV."
+        after_help = "Examples:\n  tizenforge ssh\n  tizenforge ssh --user df -h\n\nSetup copies your SSH public keys. You can add a key in the SSH app on the TV."
     )]
     Ssh {
         /// Connect to SSH (User), without root, on port 2222
@@ -368,15 +368,15 @@ fn open(root: Root, needed: bool) -> Result<Session> {
     if needed { Ok(Session::with_root(host)) } else { root_session(&host) }
 }
 
-/// A session with root, or an error that says what works without root.
+/// A session with root, or an error that says how to get root over SSH.
 fn root_session(host: &str) -> Result<Session> {
-    let session = Session::with_root(host);
-    if !session.has_root()? {
-        return Err(Error::message(
-            "tizenforge cannot get root on this TV, so it changed nothing. Packages that need root, for example SSH (Root) and Firewall, do not work here. Android apps and SSH (User) need no root",
-        ));
-    }
-    Ok(session)
+    crate::onboard::root_session(host)
+}
+
+/// A session for install. It can start the root setup during the install question.
+fn install_session(root: Root) -> Result<Session> {
+    let host = require_host()?;
+    if root.root { Ok(Session::with_root(host)) } else { Ok(Session::new(host)) }
 }
 
 /// The address of the TV. On a PC that has none, this asks for it, checks the connection and saves it.
@@ -416,7 +416,11 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     check::before_install(session, package)?;
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     eprintln!("  Installing {}…", package.title);
-    let out = install::install_or_ask(session, &path, options, || root_session(session.host()))?;
+    let key_files: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
+    let staged = (!key_files.is_empty()).then_some(key_files.as_slice());
+    let ask_keys = key_files.is_empty() && options.confirm.is_some();
+    let out =
+        install::install_or_ask(session, &path, options, || crate::onboard::acquire_root_session(session.host(), None, staged, ask_keys))?;
     // Home selection is a separate choice. Report the completed install first.
     if output.human() {
         let version = crate::setup::source::tpk_version(&path).unwrap_or_default();
@@ -433,11 +437,15 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
             crate::setup::copy_keys(session, package, &keys)
                 .map_err(|error| Error::message(format!("{} is installed, but the key was not copied: {error}", package.title)))?;
         }
-        let running = session
-            .read(&format!("app_launcher -r {} 2>/dev/null; true", format_args!("{}.service", package.id)))?
-            .contains("result: running");
-        // The app of SSH (User) starts its service without root.
-        if running || login == manifest::USER {
+        // The app of SSH (User) starts its service without root, and only `--root` can read its state.
+        let running = if !session.has_root()? {
+            login == manifest::USER
+        } else {
+            session
+                .read(&format!("app_launcher -r {} 2>/dev/null; true", format_args!("{}.service", package.id)))?
+                .contains("result: running")
+        };
+        if running {
             eprintln!("{}", crate::setup::pairing(package));
         } else {
             eprintln!("{} does not run. To start it, now and with the TV:\n  tizenforge install --root {}", package.title, package.name);
@@ -478,6 +486,10 @@ fn prepare_uninstall(host: &dyn Host, id: &str, ask: Option<install::Confirm>) -
         }
     }
     if is("launcher") || is("system") {
+        if !host.has_root()? {
+            let name = if is("launcher") { "Launcher" } else { "System" };
+            return Err(Error::message(format!("the uninstall of {name} needs root to restore the Home app:\n  {}", again(&["--root"]))));
+        }
         crate::home::leave(host, id)?;
     }
     Ok(true)
@@ -587,7 +599,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Power { output, action, mac, root } => {
-            let session = if action == "on" { Session::new(require_host()?) } else { rooted(root)? };
+            let session = if action == "on" && !root.root { Session::new(require_host()?) } else { rooted(root)? };
             match action.as_str() {
                 "on" => {
                     let result = power::wake(&session, mac.as_deref(), 120)?;
@@ -608,7 +620,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Home { output, action, target, tv, root } => {
-            let session = session(root)?;
+            let session = rooted(root)?;
             let arguments: Vec<String> = match (action.as_str(), target) {
                 ("get", None) => vec!["get".to_string()],
                 ("get", Some(_)) => return Err(Error::message("home get takes no target")),
@@ -658,7 +670,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
         Commands::Install { output, wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
             let wgt = if Path::new(&wgt).is_file() { wgt } else { choose_ssh(wgt, "install")? };
             let with_root = root.root;
-            let session = session(root)?;
+            let session = install_session(root)?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
                 return Err(Error::message("split APKs need an .apk without --build"));
@@ -688,7 +700,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 match named {
                     Some(package) => install_named(&session, &package, &options, &ssh_keys, output)?,
                     None => {
-                        let result = install::install_or_ask(&session, path, &options, || root_session(session.host()))?;
+                        let ask_keys = options.confirm.is_some();
+                        let result = install::install_or_ask(&session, path, &options, || {
+                            crate::onboard::acquire_root_session(session.host(), None, None, ask_keys)
+                        })?;
                         output.print(&result, || {
                             let name = install::package_ids(path).map(|(id, _)| output::name(&id)).unwrap_or_else(|_| wgt.clone());
                             let version = crate::setup::source::tpk_version(path).unwrap_or_default();

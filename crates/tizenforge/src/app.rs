@@ -100,14 +100,85 @@ pub fn parse_apps(package: &str, text: &str) -> Result<App> {
     Ok(apps.into_iter().min_by_key(|app| app.service).expect("apps is not empty"))
 }
 
-pub fn installed_app(host: &dyn Host, package: &str) -> Result<App> {
+fn parse_appinfo_all(package: &str, text: &str) -> Result<Vec<App>> {
     validate_package_id(package)?;
+    let Some(line) = text.lines().find_map(|line| line.trim_end_matches('\0').strip_prefix("appcmd_returnstr:")) else {
+        return Err(Error::message(format!("{package} is not installed or has no application")));
+    };
+    let fields: Vec<&str> = line.split(':').filter(|field| !field.is_empty()).collect();
+    let mut apps = Vec::new();
+    for pair in fields.chunks(2) {
+        let [app_id, kind] = pair else { continue };
+        validate_app_id(app_id)?;
+        apps.push(App {
+            package: package.to_string(),
+            app_id: app_id.to_string(),
+            service: app_id.ends_with(".service"),
+            web: *kind == "webapp",
+        });
+    }
+    if apps.is_empty() {
+        return Err(Error::message(format!("{package} is not installed or has no application")));
+    }
+    Ok(apps)
+}
+
+#[cfg(test)]
+fn parse_appinfo(package: &str, text: &str) -> Result<App> {
+    Ok(parse_appinfo_all(package, text)?.into_iter().min_by_key(|app| app.service).expect("apps is not empty"))
+}
+
+/// Returns the app whose ID is `target`, or the main app of the package `target`.
+pub fn installed_app(host: &dyn Host, target: &str) -> Result<App> {
+    validate_package_id(target)?;
+    if !host.has_root()? {
+        let mut package = target;
+        loop {
+            let info = host.sdb_service(&format!("appcmd:appinfo:{package}"), 60);
+            if let Ok(info) = info
+                && let Ok(apps) = parse_appinfo_all(package, &info)
+            {
+                if package == target {
+                    return Ok(apps.into_iter().min_by_key(|app| app.service).expect("apps is not empty"));
+                }
+                if let Some(app) = apps.into_iter().find(|app| app.app_id == target) {
+                    return Ok(app);
+                }
+            }
+            match package.rfind('.') {
+                Some(index) => package = &package[..index],
+                None => return Err(Error::message(format!("{target} is not installed or has no application"))),
+            }
+        }
+    }
     let sql = format!(
         "select app_id, app_component, app_type from package_app_info where package={} order by rowid",
-        crate::install::sql_literal(package)
+        crate::install::sql_literal(target)
     );
     let text = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
-    parse_apps(package, &text)
+    if let Ok(app) = parse_apps(target, &text) {
+        return Ok(app);
+    }
+    let sql = format!(
+        "select package, app_id, app_component, app_type from package_app_info where app_id={} order by rowid",
+        crate::install::sql_literal(target)
+    );
+    let text = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
+    let mut apps = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split('|').collect();
+        let [package, app_id, component, kind] = fields.as_slice() else { continue };
+        let _ = kind;
+        let service = match *component {
+            "uiapp" => false,
+            "svcapp" => true,
+            _ => continue,
+        };
+        validate_package_id(package)?;
+        validate_app_id(app_id)?;
+        apps.push(App { package: (*package).to_string(), app_id: (*app_id).to_string(), service, web: false });
+    }
+    apps.into_iter().next().ok_or_else(|| Error::message(format!("{target} is not installed or has no application")))
 }
 
 pub fn parse_steps(text: &str) -> Result<Vec<Step>> {
@@ -595,7 +666,7 @@ pub fn read_logs(host: &dyn Host, app: &App, since: i64) -> Result<(String, Stri
 
 fn python_error_name(error: &Error) -> &'static str {
     match error {
-        Error::Message(_) | Error::AutostartNeedsRoot { .. } => "TVError",
+        Error::Message(_) | Error::AutostartNeedsRoot { .. } | Error::RestartNeeded(_) => "TVError",
         Error::Link(_) => "LinkError",
         Error::Io(_) => "OSError",
     }
@@ -829,6 +900,45 @@ mod tests {
     }
 
     #[test]
+    fn appinfo_gives_the_ui_app() {
+        let text = "appcmd_returnstr:P.ui:dotnet:P.bootstrap:dotnet:P.service:dotnet\n\0\nappcmd_exitcode:0\n";
+        assert_eq!(
+            parse_appinfo("P", text).unwrap(),
+            App { package: "P".to_string(), app_id: "P.ui".to_string(), service: false, web: false }
+        );
+        assert!(parse_appinfo("P", "\nappcmd_returnstr\n\0\nappcmd_exitcode:255\n").is_err());
+    }
+
+    #[test]
+    fn without_root_installed_app_uses_appinfo() {
+        let mut host = MockHost::new();
+        host.root = false;
+        host.service.borrow_mut().push_back("appcmd_returnstr:TvClock001.TvClock:capp\n\0\nappcmd_exitcode:0\n".to_string());
+        let app = installed_app(&host, "TvClock001").unwrap();
+        assert_eq!(app.app_id, "TvClock001.TvClock");
+        assert!(host.scripts.borrow().is_empty());
+        assert_eq!(host.service_calls.borrow().as_slice(), &[("appcmd:appinfo:TvClock001".to_string(), 60)]);
+    }
+
+    #[test]
+    fn without_root_installed_app_finds_an_app_id_in_its_package() {
+        let mut host = MockHost::new();
+        host.root = false;
+        host.service.borrow_mut().push_back(String::new());
+        host.service
+            .borrow_mut()
+            .push_back("appcmd_returnstr:P.ui:dotnet:P.bootstrap:dotnet:P.service:dotnet\n\0\nappcmd_exitcode:0\n".to_string());
+        let app = installed_app(&host, "P.bootstrap").unwrap();
+        assert_eq!(app.package, "P");
+        assert_eq!(app.app_id, "P.bootstrap");
+        assert!(!app.service);
+        assert_eq!(
+            host.service_calls.borrow().as_slice(),
+            &[("appcmd:appinfo:P.bootstrap".to_string(), 60), ("appcmd:appinfo:P".to_string(), 60)]
+        );
+    }
+
+    #[test]
     fn package_id_goes_into_sql_only_when_valid() {
         let host = MockHost::new();
         assert!(installed_app(&host, "x' or '1'='1").is_err());
@@ -1012,19 +1122,17 @@ mod tests {
 
         fn sdb_service(&self, name: &str, timeout: u64) -> Result<String> {
             self.service_calls.borrow_mut().push((name.to_string(), timeout));
-            Ok(self.service.borrow_mut().pop_front().unwrap_or_else(|| "... successfully launched pid = 2306\n".to_string()))
+            if let Some(output) = self.service.borrow_mut().pop_front() {
+                return Ok(output);
+            }
+            if name.starts_with("appcmd:appinfo:") {
+                return Ok("appcmd_returnstr:org.example.one.main:dotnet\n".to_string());
+            }
+            Ok("... successfully launched pid = 2306\n".to_string())
         }
 
         fn has_root(&self) -> Result<bool> {
             Ok(self.root)
-        }
-
-        fn run_sdk(&self, _command: &str, _timeout: u64) -> Result<()> {
-            Ok(())
-        }
-
-        fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<crate::session::SdkOutput> {
-            Ok(crate::session::SdkOutput { output: self.run(command, timeout, false)?, code: 0 })
         }
 
         fn reachable(&self, _timeout: u64) -> bool {
@@ -1075,7 +1183,10 @@ mod tests {
         let mut host = MockHost::new();
         host.root = false;
         let result = run_case(&host, "org.example.one", 0.0, "", false).unwrap();
-        assert_eq!(host.service_calls.borrow().as_slice(), &[("appcmd:runapp:org.example.one.main".to_string(), 60)]);
+        assert_eq!(
+            host.service_calls.borrow().as_slice(),
+            &[("appcmd:appinfo:org.example.one".to_string(), 60), ("appcmd:runapp:org.example.one.main".to_string(), 60)]
+        );
         assert!(!host.scripts.borrow().iter().any(|script| script.contains("app_launcher -t")));
         assert!(!result.root);
         assert_eq!(result.exit_code, None);

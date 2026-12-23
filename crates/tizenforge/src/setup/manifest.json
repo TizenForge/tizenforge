@@ -2,6 +2,15 @@
   "owner": "TizenForge",
   "packages": [
     {
+      "name": "root",
+      "title": "TizenForge Root",
+      "id": "io.github.tizenforge.root",
+      "root": true,
+      "repo": "root",
+      "version": "0.1.0",
+      "optional": false
+    },
+    {
       "name": "system",
       "title": "TizenForge System",
       "id": "io.github.tizenforge.system",
@@ -66,7 +75,10 @@
       "attr": "python3",
       "version": "0.2.0",
       "optional": true,
-      "requires": ["ssh-user", "ssh-root"],
+      "requires": [
+        "ssh-user",
+        "ssh-root"
+      ],
       "about": "the python3 and pip commands in SSH sessions; needs one of the SSH packages"
     },
     {
@@ -77,7 +89,10 @@
       "attr": "strace",
       "version": "0.2.0",
       "optional": true,
-      "requires": ["ssh-user", "ssh-root"],
+      "requires": [
+        "ssh-user",
+        "ssh-root"
+      ],
       "about": "the strace command in SSH sessions; needs one of the SSH packages"
     },
     {

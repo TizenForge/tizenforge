@@ -6,7 +6,7 @@ mod root;
 /// Typed wrappers around the SDB operations used by the session.
 pub mod sdb;
 
-pub use root::{payload, stop as stop_root};
+pub use root::payload;
 
 use crate::error::{Error, Result, tail_chars};
 use crate::paths::SDK_TMP;
@@ -44,22 +44,13 @@ pub struct ExecOutput {
     pub flags: u32,
 }
 
-/// Output of one command that runs as the SDK user.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkOutput {
-    /// Standard output and standard error.
-    pub output: String,
-    /// Exit code of the command.
-    pub code: i32,
-}
-
 impl Session {
-    /// Creates a client that uses only SDB. It refuses each operation that needs root and never starts the root session.
+    /// Creates a client that uses only SDB. It refuses each operation that needs root.
     pub fn new(host: impl Into<String>) -> Session {
         Session { host: host.into(), root: false }
     }
 
-    /// Creates a client that can also use the root session.
+    /// Creates a client that can also use SSH (Root).
     pub fn with_root(host: impl Into<String>) -> Session {
         Session { host: host.into(), root: true }
     }
@@ -95,18 +86,21 @@ impl Session {
         // Something on the TV can remove the staging folder that the session starts in. Then each child shell writes a
         // getcwd error, and commands that capture 2>&1 get that text in their output.
         let command = format!("pwd -P > /dev/null 2>&1 || cd /\n{command}");
-        let output = root::execute(&self.host, &command, timeout.min(300), auto_start, idle)?;
+        let _ = (auto_start, idle);
+        let output = root::execute(&self.host, &command, timeout.min(300))?;
         Ok(ExecOutput { code: output.code, stdout: output.stdout, stderr: output.stderr, flags: output.flags })
     }
 
     /// Reads one TV file through the session. The timeout is in seconds.
     pub fn pull_file(&self, remote_path: &str, timeout: u64, auto_start: bool, idle: u64) -> Result<Vec<u8>> {
         self.need_root()?;
-        root::pull_file(&self.host, remote_path, timeout, auto_start, idle)
+        let _ = (auto_start, idle);
+        root::pull_file(&self.host, remote_path, timeout)
     }
 
-    /// Writes one file to the TV over SDB as the SDK user, with a 120 s timeout.
+    /// Writes one file to the TV as root over SSH, with a 120 s timeout.
     pub fn push_file(&self, data: &[u8], remote_path: &str, mode: u32) -> Result<()> {
+        self.need_root()?;
         root::push_file(&self.host, data, remote_path, mode, 120)
     }
 
@@ -175,6 +169,7 @@ impl Session {
 
     /// Writes data to a remote path and checks its SHA-256 digest for data over the chunk size.
     pub fn push(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+        self.need_root()?;
         let _guard = lock::exclusive()?;
         let staged = remote_staging(&format!("{SDK_TMP}/.tizenforge-push"))?;
         let part = format!("{staged}.part");
@@ -203,17 +198,10 @@ impl Session {
         result
     }
 
-    /// Writes data below the SDK staging folder and creates the folder when needed.
+    /// Writes data below the SDK staging folder.
     pub fn push_to_sdk_tmp(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
         let _guard = lock::exclusive()?;
-        if !remote.starts_with(&format!("{SDK_TMP}/")) {
-            return Err(Error::message(format!("{remote} is not below {SDK_TMP}")));
-        }
-        let (directory, _) = split_remote(remote);
-        if !directory.is_empty() {
-            self.run_sdk(&format!("mkdir -p {}", quote(directory)), 60)?;
-        }
-        self.push_file(data, remote, mode)
+        push_to_sdk_tmp(&self.host, data, remote, mode)
     }
 
     /// Reads the output of a named SDB service.
@@ -226,25 +214,96 @@ impl Session {
         if !self.root {
             return Ok(false);
         }
-        match self.run("true", 60, false) {
-            Ok(_) => Ok(true),
-            Err(error @ (Error::Link(_) | Error::Io(_))) => Err(error),
-            Err(_) => Ok(false),
-        }
+        root::has_root(&self.host)
     }
 
-    /// Runs a command through the SDK path as the `sdk` user.
-    pub fn run_sdk(&self, command: &str, timeout: u64) -> Result<()> {
-        root::run_sdk(&self.host, command, timeout)
+    /// Returns the metadata of a TV path over SDB `sync:` STAT.
+    pub fn stat(&self, remote: &str) -> Result<Option<tizenforge_sdb::SyncStat>> {
+        root::sdk_stat(&self.host, remote)
     }
 
-    /// Runs a command as the SDK user through the appinstall path and returns its output.
-    pub fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<SdkOutput> {
-        root::run_sdk_output(&self.host, command, timeout)
+    /// Returns whether a path exists on the TV, read over SDB `sync:` STAT.
+    pub fn exists(&self, remote: &str) -> Result<bool> {
+        root::sdk_exists(&self.host, remote)
+    }
+
+    /// Returns whether each path exists on the TV, read over SDB `sync:` STAT with one connection.
+    pub fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+        root::sdk_exist_many(&self.host, paths)
     }
 
     /// Returns whether the TV accepts a TV session connection.
     pub fn reachable(&self, timeout: u64) -> bool {
+        root::reachable(&self.host, timeout)
+    }
+}
+
+fn push_to_sdk_tmp(host: &str, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+    if !remote.starts_with(&format!("{SDK_TMP}/")) {
+        return Err(Error::message(format!("{remote} is not below {SDK_TMP}")));
+    }
+    root::sdk_sync_push(host, data, remote, mode)
+}
+
+/// Client for SSH (User) on port 2222. Its shells run as the owner user and have no root.
+#[derive(Clone, Debug)]
+pub struct UserSession {
+    host: String,
+}
+
+impl UserSession {
+    /// Creates a client for SSH (User).
+    pub fn new(host: impl Into<String>) -> UserSession {
+        UserSession { host: host.into() }
+    }
+
+    /// Returns the TV address.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// Returns whether SSH (User) logs in as the owner user.
+    pub fn has_user(&self) -> Result<bool> {
+        root::has_user(&self.host)
+    }
+}
+
+impl Host for UserSession {
+    fn run(&self, script: &str, timeout: u64, check: bool) -> Result<String> {
+        let output = root::user_execute(&self.host, script, timeout.min(300))?;
+        if check && output.code != 0 {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(Error::message(format!("exit {}: {}", output.code, tail_chars(&stderr, 500))));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn pull(&self, remote: &str, local: &str) -> Result<String> {
+        let _guard = lock::exclusive()?;
+        let data = root::user_pull_file(&self.host, remote, 280)?;
+        fs::write(local, &data)?;
+        Ok(hex::encode(Sha256::digest(&data)))
+    }
+
+    fn push(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+        let _guard = lock::exclusive()?;
+        root::user_push_file(&self.host, data, remote, mode, 120)
+    }
+
+    fn push_to_sdk_tmp(&self, data: &[u8], remote: &str, mode: u32) -> Result<()> {
+        let _guard = lock::exclusive()?;
+        push_to_sdk_tmp(&self.host, data, remote, mode)
+    }
+
+    fn sdb_service(&self, name: &str, timeout: u64) -> Result<String> {
+        root::service(&self.host, name, timeout)
+    }
+
+    fn has_root(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn reachable(&self, timeout: u64) -> bool {
         root::reachable(&self.host, timeout)
     }
 }
@@ -263,13 +322,17 @@ pub trait Host {
     fn sdb_service(&self, name: &str, timeout: u64) -> Result<String>;
     /// Returns whether a command can run in the TV session.
     fn has_root(&self) -> Result<bool>;
-    /// Runs a command through the SDK path as the `sdk` user.
-    fn run_sdk(&self, command: &str, timeout: u64) -> Result<()>;
-    /// Runs a command as the SDK user through the appinstall path and returns its output.
-    fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<SdkOutput>;
-    /// Reads from the TV as the SDK user. This needs no root, and the SDB shell `shell:0` gives no output for such commands.
+    /// Reads the output of a command on the TV through SSH (Root).
     fn read(&self, script: &str) -> Result<String> {
-        Ok(self.run_sdk_output(script, 30)?.output)
+        self.run(script, 30, true)
+    }
+    /// Returns whether a path exists on the TV.
+    fn exists(&self, remote: &str) -> Result<bool> {
+        Ok(self.read(&format!("[ -e {} ] && echo yes || echo no", quote(remote)))?.trim() == "yes")
+    }
+    /// Returns whether each path exists on the TV.
+    fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+        paths.iter().map(|path| self.exists(path)).collect()
     }
     /// Returns whether the TV accepts a TV session connection.
     fn reachable(&self, timeout: u64) -> bool;
@@ -300,12 +363,12 @@ impl Host for Session {
         Session::has_root(self)
     }
 
-    fn run_sdk(&self, command: &str, timeout: u64) -> Result<()> {
-        Session::run_sdk(self, command, timeout)
+    fn exists(&self, remote: &str) -> Result<bool> {
+        Session::exists(self, remote)
     }
 
-    fn run_sdk_output(&self, command: &str, timeout: u64) -> Result<SdkOutput> {
-        Session::run_sdk_output(self, command, timeout)
+    fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+        Session::exist_many(self, paths)
     }
 
     fn reachable(&self, timeout: u64) -> bool {

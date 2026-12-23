@@ -2,11 +2,13 @@
 
 use super::record::{Change, Record};
 use super::source::Sources;
-use super::{COLD_BOOT_KEY, OnFailure, Options, Run, SAMSUNG_HOME, check_link, interactive, release_remotes, yes_no};
+use super::{
+    COLD_BOOT_KEY, OnFailure, Options, PYTHON3_ID, Run, SAMSUNG_HOME, SSH_ROOT_ID, check_link, interactive, release_remotes, yes_no,
+};
 use crate::error::{Error, Result};
 use crate::home::home_control;
 use crate::install::{CHAIN, WIFI_LIST, firewall_script, release_wifi_script, sql_literal};
-use crate::paths::{HARDENING, PARSER_DB, SDK_TMP};
+use crate::paths::{HARDENING, HOME_HELPER_DIR, PARSER_DB, ROOT_HELPER_DIR, ROOT_STATUS, SDK_TMP};
 use crate::session::{Host, Session, quote as q};
 use serde_json::Value;
 
@@ -19,22 +21,44 @@ const LAST: [&str; 4] = ["atl", "launcher", "system.root", "system"];
 /// The root folder of System. It holds the package signing keys of `install-keys.sh` and the work folder of the installer.
 const SYSTEM_ROOT: &str = "/opt/usr/tizenforge";
 
-/// The TV folders of tizenforge itself, as shell patterns. The root session folder goes after the stop of the session.
+/// The TV folders of tizenforge itself, as shell patterns.
 /// The folder of System stays when the reset keeps System.
 fn leftovers(keep: &[String]) -> Vec<String> {
     let mut folders = vec![
+        HOME_HELPER_DIR.to_string(),
         format!("{SDK_TMP}/tizenforge-home-control"),
         // The Home worker of System without root.
         format!("{SDK_TMP}/tizenforge-system-home"),
         format!("{SDK_TMP}/.tizenforge-pull*"),
         format!("{SDK_TMP}/.tizenforge-push*"),
+        format!("{SDK_TMP}/tizenforge-onboarding.pub"),
+        format!("{SDK_TMP}/tizenforge-onboarding-user.pub"),
         format!("{HARDENING}/tizenforge"),
         "/tmp/tizenforge-shot-*".to_string(),
     ];
     if !keep.iter().any(|id| id == &format!("{PREFIX}system")) {
         folders.push(SYSTEM_ROOT.to_string());
     }
+    if !keep.iter().any(|id| id == &format!("{PREFIX}root")) {
+        folders.push(ROOT_HELPER_DIR.to_string());
+        folders.push(ROOT_STATUS.to_string());
+    }
     folders
+}
+
+/// Stops the running root service and its supervisor after the hook is restored.
+fn stop_root_service_script() -> String {
+    "for round in 1 2 3 4 5; do \
+       pids=$(ps -eo pid,args | grep -F libtizenforge_root_service.so | grep -v grep | awk '{print $1}'); \
+       [ -z \"$pids\" ] && break; \
+       for pid in $pids; do \
+         ppid=$(awk '/^PPid:/{print $2}' /proc/$pid/status 2>/dev/null); \
+         [ -n \"$ppid\" ] && [ \"$ppid\" != 1 ] && kill -9 \"$ppid\" 2>/dev/null; \
+         kill -9 \"$pid\" 2>/dev/null; \
+       done; \
+       sleep 1; \
+     done; true"
+        .to_string()
 }
 
 fn firewall_present() -> String {
@@ -62,6 +86,11 @@ fn removal_order(packages: &[(String, String)]) -> Vec<String> {
     ids
 }
 
+/// Packages that need the SSH session or Python 3 for the last checks, so they go later.
+fn early_removals(own: &[(String, String)]) -> Vec<String> {
+    removal_order(own).into_iter().filter(|id| id != SSH_ROOT_ID && id != PYTHON3_ID).collect()
+}
+
 fn kept() -> Vec<String> {
     std::env::var(KEEP_VARIABLE).unwrap_or_default().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect()
 }
@@ -71,7 +100,7 @@ fn processes(host: &dyn Host, keep: &[String]) -> Result<Vec<String>> {
     Ok(output
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !keep.iter().any(|id| line.contains(id.as_str())))
+        .filter(|line| !line.is_empty() && !keep.iter().any(|id| line.contains(id.as_str())) && !line.contains(SSH_ROOT_ID))
         .map(str::to_string)
         .collect())
 }
@@ -117,7 +146,7 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     check_link(&address, &session)?;
     println!("The reset needs root access. It ends with the reset.");
     if !session.has_root()? {
-        return Err(Error::message("tizenforge cannot get root on this TV, so it cannot reset it"));
+        return Err(Error::message("tizenforge cannot use SSH (Root) on this TV, so it cannot reset it"));
     }
     let keep = kept();
     let android = crate::apk::wrappers(&session)?;
@@ -153,7 +182,7 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
             println!("  - delete {folder}");
         }
     }
-    println!("  - stop the root session of tizenforge and delete its folder");
+    println!("  - restore the vendor boot hook of TizenForge Root");
     if !wrappers.is_empty() {
         println!("These Android apps use the ATL runtime. The reset removes them after a separate question:");
         for (id, version) in &wrappers {
@@ -180,7 +209,16 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         ssh_keys: None,
         yes,
     };
-    let run = Run { host: &session, root: true, address: address.clone(), options: &options, record: Record::default(), keys: Vec::new() };
+    let run = Run {
+        host: &session,
+        root: true,
+        bootstrap: false,
+        force_samsung_home: false,
+        address: address.clone(),
+        options: &options,
+        record: Record::default(),
+        deferred: Vec::new(),
+    };
     let mut problems = Vec::new();
 
     println!();
@@ -197,12 +235,20 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         problems.push(error.to_string());
     }
 
+    println!("Restoring the vendor boot hook");
+    if session.run(&crate::vendor::restore_script(), 30, false)?.trim() == "restored" {
+        println!("  The vendor boot hook is back");
+    }
+
+    println!("Stopping the root service");
+    let _ = session.run(&stop_root_service_script(), 30, false);
+
     println!("Removing the packages");
     let mut order = Vec::new();
     if remove_wrappers {
         order.extend(removal_order(&wrappers));
     }
-    order.extend(removal_order(&own));
+    order.extend(early_removals(&own));
     for id in order {
         if let Err(error) = run.uninstall(&id) {
             problems.push(format!("the removal of {id} failed: {error}"));
@@ -230,15 +276,20 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     if home_now != SAMSUNG_HOME {
         problems.push(format!("the Home app is {home_now}, not {SAMSUNG_HOME}"));
     }
+    if own.iter().any(|(id, _)| id == PYTHON3_ID)
+        && let Err(error) = run.uninstall(PYTHON3_ID)
+    {
+        problems.push(format!("the removal of {PYTHON3_ID} failed: {error}"));
+    }
 
     println!("Removing the TizenForge folders");
     session.run(&format!("rm -rf {}; true", leftovers(&keep).join(" ")), 60, false)?;
 
-    // The checks need the root session, so they run before its stop.
+    // The checks need SSH (Root), so they run before SSH (Root) stops.
     let remaining = installed(&session, &android)?;
     let expected_left = if remove_wrappers { Vec::new() } else { wrappers.clone() };
     for (id, version) in &remaining {
-        if !keep.contains(id) && !expected_left.iter().any(|(wrapper, _)| wrapper == id) {
+        if !keep.contains(id) && id != SSH_ROOT_ID && !expected_left.iter().any(|(wrapper, _)| wrapper == id) {
             problems.push(format!("{id} {version} is still installed"));
         }
     }
@@ -259,15 +310,13 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
         problems.push(format!("{folder} remains"));
     }
 
-    println!("Ending the root session");
-    if let Some(dir) = crate::session::stop_root(&address)? {
-        let check = format!("rm -rf {0} 2> /dev/null; [ -e {0} ] && echo {0}; true", q(&dir));
-        match session.run_sdk_output(&check, 60) {
-            Ok(output) if output.output.trim().is_empty() => {}
-            Ok(_) => problems.push(format!("{dir} remains; it goes away at the next restart of the TV")),
-            Err(error) => problems.push(format!("the removal of {dir} failed: {error}")),
+    if !keep.iter().any(|id| id == SSH_ROOT_ID) && installed(&session, &android)?.iter().any(|(id, _)| id == SSH_ROOT_ID) {
+        println!("Removing {}", crate::cli::output::name(SSH_ROOT_ID));
+        if let Err(error) = crate::install::uninstall(&session, SSH_ROOT_ID) {
+            problems.push(format!("the removal of {SSH_ROOT_ID} failed: {error}"));
         }
     }
+    println!("SSH (Root) stops at the end of the reset");
     let record = super::record::path(&address);
     if record.exists() {
         std::fs::remove_file(&record)?;
@@ -312,9 +361,40 @@ mod tests {
     }
 
     #[test]
+    fn python3_stays_for_the_last_home_check() {
+        let packages = vec![
+            (format!("{PREFIX}sshd.tools.python3"), "0.2.0".to_string()),
+            (format!("{PREFIX}root"), "0.1.0".to_string()),
+            (SSH_ROOT_ID.to_string(), "0.2.0".to_string()),
+        ];
+        assert_eq!(early_removals(&packages), vec![format!("{PREFIX}root")]);
+    }
+
+    #[test]
     fn the_signing_keys_go_with_system() {
         assert!(leftovers(&[]).contains(&SYSTEM_ROOT.to_string()));
         assert!(!leftovers(&[format!("{PREFIX}system")]).contains(&SYSTEM_ROOT.to_string()));
+    }
+
+    #[test]
+    fn the_root_service_stops_and_its_status_goes_with_root() {
+        assert!(leftovers(&[]).contains(&"/opt/usr/home/owner/share/tizenforge-root.status".to_string()));
+        assert!(!leftovers(&[format!("{PREFIX}root")]).contains(&"/opt/usr/home/owner/share/tizenforge-root.status".to_string()));
+        let script = stop_root_service_script();
+        assert!(script.contains("libtizenforge_root_service.so") && script.contains("kill"), "{script}");
+        assert!(leftovers(&[]).contains(&format!("{SDK_TMP}/tizenforge-onboarding.pub")));
+        assert!(leftovers(&[]).contains(&format!("{SDK_TMP}/tizenforge-onboarding-user.pub")));
+    }
+
+    #[test]
+    fn the_hook_restore_script_restores_the_vendor_backup() {
+        let script = crate::vendor::restore_script();
+        assert!(script.contains("tizenforge-parseinfo.sh.vendor"), "{script}");
+        assert!(script.contains("/opt/etc/parseinfo.sh"), "{script}");
+        assert!(
+            script.contains("cp -f") && script.contains("chmod 0777") && script.contains("mv -f") && script.contains("sync"),
+            "{script}"
+        );
     }
 
     #[test]
