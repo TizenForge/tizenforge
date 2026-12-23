@@ -2,7 +2,6 @@ use crate::error::{Error, Result, tail_chars};
 use crate::hint::again;
 use crate::paths::{APPS_RW, PARSER_DB};
 use crate::session::{Host, READ_HOME_APP, quote as q};
-use regex::Regex;
 use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -594,17 +593,21 @@ pub(crate) fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
     Ok(out.trim() == "1")
 }
 
+/// The apps of a package from `appcmd_returnstr:<app ID>:<type>:<app ID>:<type>`.
+fn appinfo_apps(info: &str) -> Vec<String> {
+    let line = info.lines().find_map(|line| line.trim().strip_prefix("appcmd_returnstr:")).unwrap_or("");
+    line.split(':').step_by(2).map(str::trim).filter(|app| validate_app_id(app).is_ok()).map(str::to_string).collect()
+}
+
 fn was_uninstall(host: &dyn Host, package: &str) -> Result<String> {
     let info = host.sdb_service(&format!("appcmd:appinfo:{package}"), 60)?;
-    let pattern = Regex::new(r"(?m)^appcmd_returnstr:([^:\s]+)").expect("valid appinfo pattern");
-    let Some(first) = pattern.captures(&info).and_then(|captures| captures.get(1)).map(|matched| matched.as_str().to_string()) else {
+    let mut apps = appinfo_apps(&info);
+    if apps.is_empty() {
         return Err(Error::message(format!("{package} is not installed")));
-    };
-    validate_app_id(&first)?;
-    // appinfo names one app of the package, but vd_appuninstall finds the package only from some apps,
-    // for example not from the second UI app of TizenForge Firewall. The main app has the package ID.
-    let mut apps = vec![first];
-    if apps[0] != package {
+    }
+    // vd_appuninstall finds the package only from some apps, for example not from the services and the hidden apps of
+    // TizenForge System. The main app has the package ID.
+    if !apps.iter().any(|app| app == package) {
         apps.push(package.to_string());
     }
     let mut out = String::new();
@@ -1169,5 +1172,16 @@ mod tests {
         let error = result.unwrap_err().to_string();
         assert!(error.contains("not a package ID"), "{error}");
         assert!(host.service_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_uninstall_tries_each_app_of_the_package() {
+        let info = "\nappcmd_returnstr:org.example.hidden:dotnet:org.example.ui:dotnet:org.example.svc:dotnet:\n\nappcmd_exitcode:0\n";
+        assert_eq!(appinfo_apps(info), ["org.example.hidden", "org.example.ui", "org.example.svc"]);
+        assert!(appinfo_apps("appcmd_returnstr\nappcmd_exitcode:255").is_empty());
+        let host = MockHost::new(&[info, "was get app info failed", "app_id[org.example.ui] uninstall completed"]);
+        assert!(was_uninstall(&host, "org.example").unwrap().contains("uninstall completed"));
+        let calls: Vec<String> = host.service_calls.borrow().iter().map(|(name, _)| name.clone()).collect();
+        assert_eq!(calls[1..], ["shell:0 vd_appuninstall org.example.hidden", "shell:0 vd_appuninstall org.example.ui"]);
     }
 }

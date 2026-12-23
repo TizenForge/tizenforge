@@ -16,6 +16,9 @@ HOME_KEY = b"db/appfw/home_appid"
 STARTUP_KEY = b"db/appfw/startup_appid"
 AUTO_KEY = b"db/menu/smart_hub/ontvsetting/auto_start"
 COLD_BOOT_KEY = b"db/appfw/is_root_cold_boot"
+# With 1, launch_root_app.sh of the TV starts the Home app early. Samsung Home needs this start, and a .NET app
+# fails in it. With 2, app-boot-manager starts the Home app later.
+COLD_BOOT_SAMSUNG = 1
 COLD_BOOT_LATE = 2
 SAMSUNG = "com.samsung.tv.csfs"
 OPERATION_MAIN = b"http://tizen.org/appcontrol/operation/main"
@@ -191,12 +194,15 @@ def set_operation(application_id):
         raise Failure(f"the Home app is {now} after the change to {application_id}")
 
 
+def cold_boot_value(target):
+    return COLD_BOOT_SAMSUNG if target == SAMSUNG else COLD_BOOT_LATE
+
+
 def write_boot_keys(target):
     write_string(HOME_KEY, target)
-    own = target != SAMSUNG
-    write_int(AUTO_KEY, 1 if own else 0)
-    if own:
-        write_int(COLD_BOOT_KEY, COLD_BOOT_LATE)
+    # With 0, the TV opens live TV at its start.
+    write_int(AUTO_KEY, 1)
+    write_int(COLD_BOOT_KEY, cold_boot_value(target))
 
 
 def restore_boot(previous):
@@ -215,13 +221,11 @@ def check_boot(target):
     if home_appid != target:
         raise Failure(f"the home key is {home_appid} after the change to {target}")
     autostart = required_int(AUTO_KEY)
-    expected = 0 if target == SAMSUNG else 1
-    if autostart != expected:
+    if autostart != 1:
         raise Failure(f"autostart is {autostart} after the change to {target}")
-    if target != SAMSUNG:
-        cold_boot = required_int(COLD_BOOT_KEY)
-        if cold_boot != COLD_BOOT_LATE:
-            raise Failure(f"the cold boot key is {cold_boot} after the change to {target}")
+    cold_boot = required_int(COLD_BOOT_KEY)
+    if cold_boot != cold_boot_value(target):
+        raise Failure(f"the cold boot key is {cold_boot} after the change to {target}")
 
 
 def change_with_rollback(capture_state, restore_state, change):

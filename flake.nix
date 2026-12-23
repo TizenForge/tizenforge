@@ -118,10 +118,20 @@
           rootPackages = root.packages.${system};
           platformSetup = platformSetupFor pkgs;
           bootSetup = rootSetupFor pkgs + sdbSetupFor pkgs;
+          probe = loader.lib.nativeApp {
+            crate = ./probe;
+            inherit platform;
+            prefix = "io.github.tizenforge";
+            id = "probe";
+            name = "TizenForge Probe";
+            service = true;
+            nodisplay = true;
+          };
           assets = pkgs.runCommand "tizenforge-assets" { } ''
             mkdir -p $out
             cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
             cp ${rootPackages.root-payload}/libtfloader.so $out/
+            cp ${probe}/io.github.tizenforge.probe.tpk $out/probe.tpk
             mkdir -p $out/sign
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/author.p12 $out/sign/
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/distributor.p12 $out/sign/
@@ -145,6 +155,7 @@
           inherit
             pkgs
             assets
+            probe
             ;
           tizenforge = packageWith { };
           tizenforge-static = pkgs.callPackage ./static.nix {
@@ -165,6 +176,7 @@
           built = buildFor pkgs;
           inherit (built)
             assets
+            probe
             tizenforge
             tizenforge-static
             ;
@@ -184,6 +196,7 @@
           packages.${system} = {
             default = tizenforge;
             inherit
+              probe
               tizenforge
               tizenforge-static
               tizenforge-clippy

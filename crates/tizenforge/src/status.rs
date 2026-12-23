@@ -26,6 +26,8 @@ pub struct Status {
     pub firmware: Option<String>,
     pub root: bool,
     pub ssh_user: bool,
+    /// Why an installed SSH server refuses the login, for example a changed host key.
+    pub ssh_error: Option<String>,
     pub setup: SetupState,
     /// The state of the Home helper, which needs an SSH login and Python 3.
     pub home: Option<Value>,
@@ -43,10 +45,17 @@ pub fn read(session: &Session) -> Result<Status> {
     let address = session.host().to_string();
     setup::check_link(&address, session)?;
     // A failed login is a normal state here, for example after a change of the host key.
-    let root = session.has_root().unwrap_or(false);
+    let mut ssh_error = None;
+    let mut login = |result: Result<bool>| {
+        result.unwrap_or_else(|error| {
+            ssh_error.get_or_insert(error.to_string());
+            false
+        })
+    };
+    let root = login(session.has_root());
     let sdb = Session::new(address.clone());
     let user = UserSession::new(address.clone());
-    let ssh_user = user.has_user().unwrap_or(false);
+    let ssh_user = login(user.has_user());
     let host: &dyn Host = if root { session } else { &sdb };
     let info = if root { tv::read_info(session).unwrap_or_default() } else { Default::default() };
     let mut installed = Vec::new();
@@ -67,6 +76,7 @@ pub fn read(session: &Session) -> Result<Status> {
         firmware: filled(info.firmware),
         root,
         ssh_user,
+        ssh_error,
         home,
         installed,
         android_apps: crate::apk::wrappers(host)?,
@@ -104,6 +114,9 @@ impl Status {
             [("TV", tv.as_str()), ("Root", root), ("Home button", &button), ("TV start", &start), ("Setup", setup)]
                 .map(|(name, text)| format!("{name:<13}{text}"))
                 .into();
+        if let Some(error) = &self.ssh_error {
+            lines.push(format!("{:<13}{}", "SSH", output::line(error)));
+        }
         lines.push(String::new());
         if self.installed.is_empty() {
             lines.push("No TizenForge tool is installed. Set up the TV with `tizenforge setup`.".into());
@@ -138,6 +151,7 @@ mod tests {
             firmware: None,
             root: false,
             ssh_user: false,
+            ssh_error: None,
             setup: SetupState::None,
             home: None,
             installed: Vec::new(),
@@ -149,6 +163,12 @@ mod tests {
     fn an_empty_tv_names_the_next_command() {
         let text = status().summary();
         assert!(text.starts_with("TV           192.0.2.5\nRoot         none\n") && text.ends_with("`tizenforge setup`."), "{text}");
+    }
+
+    #[test]
+    fn the_status_shows_why_ssh_does_not_log_in() {
+        let status = Status { ssh_error: Some("the SSH host key of 192.0.2.5 changed".into()), ..status() };
+        assert!(status.summary().contains("\nSSH          the SSH host key of 192.0.2.5 changed\n"), "{}", status.summary());
     }
 
     #[test]

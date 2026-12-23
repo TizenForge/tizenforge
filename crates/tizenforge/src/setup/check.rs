@@ -392,7 +392,8 @@ fn elf_loader(host: &dyn Host) -> Finding {
         Ok(state) => {
             let libraries = state.get("libraries").and_then(serde_json::Value::as_u64).unwrap_or(0);
             let symbols = state.get("symbols").and_then(serde_json::Value::as_u64).unwrap_or(0);
-            Finding::new("ELF loader", Status::Passed, format!("{libraries} libraries, {symbols} functions"))
+            let loaded = state.get("loaded").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            Finding::new("ELF loader", Status::Passed, format!("{libraries} libraries, {symbols} functions, {loaded} load tests passed"))
         }
         Err(error) => Finding::new("ELF loader", Status::Failed, error.to_string()),
     }
@@ -555,7 +556,7 @@ mod tests {
 
     impl Default for MockHost {
         fn default() -> MockHost {
-            MockHost { home: Ok(r#"{"libraries":18,"symbols":120}"#), root: Ok(false), status: String::new(), now: NOW }
+            MockHost { home: Ok(r#"{"libraries":18,"symbols":120,"loaded":17}"#), root: Ok(false), status: String::new(), now: NOW }
         }
     }
 
@@ -579,7 +580,7 @@ mod tests {
         fn run(&self, script: &str, _timeout: u64, _check: bool) -> Result<String> {
             if script.contains("/usr/sbin/ldconfig -p") {
                 return match self.home {
-                    Ok(_) => Ok("ok 18 120\n".to_string()),
+                    Ok(_) => Ok("ok 18 120 17\n".to_string()),
                     Err(error) => Ok(format!("err {error}\n")),
                 };
             }
@@ -642,6 +643,7 @@ mod tests {
         let finding = elf_loader(&MockHost::default());
         assert_eq!(finding.status, Status::Passed, "{finding:?}");
         assert!(finding.text.contains("18 libraries"), "{}", finding.text);
+        assert!(finding.text.contains("17 load tests passed"), "{}", finding.text);
         let host = MockHost { home: Err("a library is not readable"), ..Default::default() };
         let finding = elf_loader(&host);
         assert_eq!(finding.status, Status::Failed);

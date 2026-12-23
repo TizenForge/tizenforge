@@ -4,7 +4,8 @@ use super::manifest::{Package, manifest};
 use super::record::{Change, Record};
 use super::source::Sources;
 use super::{
-    COLD_BOOT_KEY, OnFailure, Options, Run, SAMSUNG_HOME, SSH_ROOT_ID, check_link, interactive, package_name, release_remotes, ui, yes_no,
+    OnFailure, Options, PYTHON3_ID, ROOT_ID, Run, SAMSUNG_HOME, SSH_ROOT_ID, check_link, interactive, package_name, release_remotes, ui,
+    yes_no,
 };
 use crate::error::{Error, Result};
 use crate::home::home_control;
@@ -14,7 +15,7 @@ use crate::session::{Host, Session, UserSession, quote as q};
 use serde_json::Value;
 
 const PREFIX: &str = "io.github.tizenforge.";
-const ROOT_PACKAGE_ID: &str = "io.github.tizenforge.root";
+const ROOT_SERVICE: &str = "libtizenforge_root_service.so";
 const FIREWALL_ID: &str = "io.github.tizenforge.firewall";
 /// A comma list of package IDs that the teardown keeps, for tests on a TV that other work uses.
 const KEEP_VARIABLE: &str = "TIZENFORGE_TEARDOWN_KEEP";
@@ -36,6 +37,7 @@ fn leftovers(keep: &[String]) -> Vec<String> {
         format!("{SDK_TMP}/.tizenforge-push*"),
         format!("{SDK_TMP}/tizenforge-bootstrap.pub"),
         format!("{SDK_TMP}/tizenforge-bootstrap-user.pub"),
+        format!("{SDK_TMP}/tizenforge-probe.*"),
         format!("{HARDENING}/tizenforge"),
         "/tmp/tizenforge-shot-*".to_string(),
     ];
@@ -47,6 +49,12 @@ fn leftovers(keep: &[String]) -> Vec<String> {
         folders.push(ROOT_STATUS.to_string());
     }
     folders
+}
+
+/// Stops the root service in its own session, because the SSH connection of this command ends with the service.
+/// The service can write its status again until it ends.
+fn end_root_service_script() -> String {
+    format!("setsid sh -c {} > /dev/null 2>&1 < /dev/null & sleep 1", q(&format!("{}; rm -f {ROOT_STATUS}", stop_root_service_script())))
 }
 
 /// Stops the running root service and its supervisor after the boot script is restored.
@@ -93,12 +101,17 @@ fn kept() -> Vec<String> {
     std::env::var(KEEP_VARIABLE).unwrap_or_default().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect()
 }
 
+/// SSH (Root) runs in these processes, so the teardown stops them last.
+fn runs_ssh_root(line: &str) -> bool {
+    [SSH_ROOT_ID, ROOT_SERVICE].iter().any(|part| line.contains(part)) || line.contains(&format!("{ROOT_ID}/"))
+}
+
 fn processes(host: &dyn Host, keep: &[String]) -> Result<Vec<String>> {
     let output = host.run(&format!("ps -eo pid,args | grep -F {} | grep -v -e grep -e ' ps ' ; true", q(PREFIX)), 30, false)?;
     Ok(output
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !keep.iter().any(|id| line.contains(id.as_str())) && !line.contains(SSH_ROOT_ID))
+        .filter(|line| !line.is_empty() && !keep.iter().any(|id| line.contains(id.as_str())) && !runs_ssh_root(line))
         .map(str::to_string)
         .collect())
 }
@@ -121,9 +134,19 @@ fn home(host: &dyn Host) -> Result<String> {
     Ok(state.get("home").and_then(Value::as_str).unwrap_or("").to_string())
 }
 
-fn boots_to(state: &Value, target: &str) -> bool {
-    let autostart = if target == SAMSUNG_HOME { 0 } else { 1 };
-    state.get("home_appid").and_then(Value::as_str) == Some(target) && state.get("autostart").and_then(Value::as_i64) == Some(autostart)
+/// The first teardown can leave only Root and SSH (Root), without Python 3 for the Home helper. Then no TizenForge app
+/// can be the Home app, and the teardown needs no Home check.
+fn needs_home_helper(own: &[(String, String)], home_changed: bool) -> bool {
+    home_changed || own.iter().any(|(id, _)| [PYTHON3_ID, &format!("{PREFIX}system"), &format!("{PREFIX}launcher")].contains(&id.as_str()))
+}
+
+/// Without `autostart`, the TV opens live TV and not the Home app at its start. Samsung Home needs the early start of the
+/// TV with the cold boot value 1, and without it the TV shows only the Home animation.
+pub(super) fn boots_to(state: &Value, target: &str) -> bool {
+    let number = |name: &str| state.get(name).and_then(Value::as_i64);
+    state.get("home_appid").and_then(Value::as_str) == Some(target)
+        && number("autostart") == Some(1)
+        && number("cold_boot") == Some(if target == SAMSUNG_HOME { 1 } else { 2 })
 }
 
 fn app_installed(host: &dyn Host, app: &str) -> Result<bool> {
@@ -133,22 +156,13 @@ fn app_installed(host: &dyn Host, app: &str) -> Result<bool> {
 }
 
 /// The oldest open Home change tells the Home app from before setup.
-fn home_change(record: &Record, open: &[usize]) -> Option<(String, Option<i32>, String, Option<String>)> {
+fn home_change(record: &Record, open: &[usize]) -> Option<(String, String, Option<String>)> {
     open.iter()
         .filter_map(|&index| match record.steps.get(index)?.change.as_ref()? {
-            Change::Home { previous, cold_boot, startup, chosen_previous, .. } => {
-                Some((previous.clone(), *cold_boot, startup.clone(), chosen_previous.clone()))
-            }
+            Change::Home { previous, startup, chosen_previous, .. } => Some((previous.clone(), startup.clone(), chosen_previous.clone())),
             _ => None,
         })
         .next_back()
-}
-
-fn recorded_cold_boot(record: &Record) -> Option<i32> {
-    record.steps.iter().find_map(|entry| match &entry.change {
-        Some(Change::Home { cold_boot, .. }) => *cold_boot,
-        _ => None,
-    })
 }
 
 fn record_packages(record: &Record, open: &[usize]) -> (Vec<String>, Vec<(String, String)>) {
@@ -167,6 +181,16 @@ fn record_packages(record: &Record, open: &[usize]) -> (Vec<String>, Vec<(String
         }
     }
     (installed, kept)
+}
+
+/// The packages on the TV that a teardown without root keeps. Only the record tells a version.
+fn kept_lines(found: &[&str], setup_installed: &[String], kept_before: &[(String, String)]) -> Vec<String> {
+    let recorded = kept_before.iter().map(|(id, version)| format!("{} {version}", package_name(id)));
+    let other = found
+        .iter()
+        .filter(|id| !setup_installed.iter().any(|own| own == *id) && !kept_before.iter().any(|(own, _)| own == *id))
+        .map(|id| package_name(id));
+    recorded.chain(other).collect()
 }
 
 fn select_packages(full: bool, own: &[(String, String)], setup_installed: &[String]) -> Vec<(String, String)> {
@@ -235,8 +259,29 @@ fn preview(plan: &Plan, address: &str, dry_run: bool, yes: bool, apps: bool) -> 
     Ok(Some(Answer { remove_android }))
 }
 
+/// Removes the packages of the connection. After a problem they stay, because a second teardown needs them.
+fn remove_last(run: &mut Run, problems: &mut Vec<String>) {
+    if !problems.is_empty() {
+        if !run.deferred.is_empty() {
+            let names: Vec<String> = run.deferred.iter().map(|id| package_name(id)).collect();
+            println!("  - Kept for the next teardown: {}", names.join(", "));
+        }
+        return;
+    }
+    if let Err(error) = run.uninstall_deferred() {
+        problems.push(format!("the removal of a last package failed: {error}"));
+    }
+}
+
 /// Prints the result and returns the exit code. Without problems, it deletes the setup record.
-fn finish(address: &str, home: &str, android_left: &[String], runtime_left: bool, still: &[String], problems: &[String]) -> Result<i32> {
+fn finish(
+    address: &str,
+    home: Option<&str>,
+    android_left: &[String],
+    runtime_left: bool,
+    still: &[String],
+    problems: &[String],
+) -> Result<i32> {
     println!();
     if !android_left.is_empty() {
         let note = if runtime_left { "" } else { ", but they do not start without the Android runtime" };
@@ -256,7 +301,8 @@ fn finish(address: &str, home: &str, android_left: &[String], runtime_left: bool
         if path.exists() {
             std::fs::remove_file(&path)?;
         }
-        println!("{} The teardown is complete. The Home button opens {}.", ui::success(), package_name(home));
+        let home = home.map_or("The Home app did not change".to_string(), |home| format!("The Home button opens {}", package_name(home)));
+        println!("{} The teardown is complete. {home}.", ui::success());
         println!("Restart the TV to end the last services. {}", super::RESTART_STEPS);
         println!("To set up the TV again, run `tizenforge setup`.");
         return Ok(0);
@@ -349,12 +395,10 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
         }
     }
     let firewall_kept = keep_ids.iter().any(|id| id == FIREWALL_ID);
-    let root_kept = keep.iter().any(|id| id == ROOT_PACKAGE_ID);
-    let remove_root =
-        !root_kept && (own_selected.iter().any(|(id, _)| id == ROOT_PACKAGE_ID) || setup_installed.iter().any(|id| id == ROOT_PACKAGE_ID));
+    let root_kept = keep.iter().any(|id| id == ROOT_ID);
+    let remove_root = !root_kept && (own_selected.iter().any(|(id, _)| id == ROOT_ID) || setup_installed.iter().any(|id| id == ROOT_ID));
     let restore_boot_script = !root_kept && (full || remove_root);
     let change = home_change(&record, &open);
-    let cold_boot = recorded_cold_boot(&record);
     let target_home = if let Some((previous, ..)) = &change {
         if all || previous.is_empty() || (previous != SAMSUNG_HOME && !app_installed(&session, previous)?) {
             SAMSUNG_HOME.to_string()
@@ -364,7 +408,8 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     } else {
         SAMSUNG_HOME.to_string()
     };
-    let current = home(&session)?;
+    let check_home = needs_home_helper(&own, change.is_some());
+    let current = if check_home { home(&session)? } else { SAMSUNG_HOME.to_string() };
     let firewall = session.run(&firewall_present(), 30, false)?;
     let folders = existing(&session, &leftovers(&keep_ids))?;
     let wifi_held = !firewall_kept && !existing(&session, &[q(WIFI_LIST)])?.is_empty();
@@ -385,11 +430,13 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     if !firewall.trim().is_empty() && !firewall_kept {
         plan.remove.push("the active firewall rules".into());
     }
-    plan.restore.push(if current == target_home {
-        format!("{} as your Home app, also at the start of the TV", package_name(&target_home))
-    } else {
-        format!("{} as your Home app, in place of {}", package_name(&target_home), package_name(&current))
-    });
+    if check_home {
+        plan.restore.push(if current == target_home {
+            format!("{} as your Home app, also at the start of the TV", package_name(&target_home))
+        } else {
+            format!("{} as your Home app, in place of {}", package_name(&target_home), package_name(&current))
+        });
+    }
     if restore_boot_script {
         plan.restore.push("the boot script of the TV".into());
     }
@@ -417,17 +464,18 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
         force_samsung_home: all || change.is_none(),
         address: address.clone(),
         options: &options,
+        keys: None,
         record,
         deferred: Vec::new(),
     };
     let mut problems = Vec::new();
 
     println!("Restoring the TV");
-    if let Some((previous, cold_boot, startup, chosen_previous)) = &change
-        && let Err(error) = run.restore_home(previous, *cold_boot, startup, chosen_previous.as_deref())
+    if let Some((previous, startup, chosen_previous)) = &change
+        && let Err(error) = run.restore_home(previous, startup, chosen_previous.as_deref())
     {
         problems.push(format!("the change of the Home app failed: {error}"));
-    } else if change.is_none() {
+    } else if change.is_none() && check_home {
         match home_control(&session, &["get"]) {
             Ok(state) => {
                 let current_home = state.get("home").and_then(Value::as_str).unwrap_or("");
@@ -438,11 +486,6 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
                 }
             }
             Err(error) => problems.push(format!("the Home app check failed: {error}")),
-        }
-        if let Some(value) = cold_boot
-            && let Err(error) = crate::vconf::set(&session, "int", &[COLD_BOOT_KEY.to_string(), value.to_string()])
-        {
-            problems.push(format!("the change of the cold boot key failed: {error}"));
         }
     }
 
@@ -455,7 +498,6 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
             Ok(_) => problems.push("the vendor boot script did not report that it was restored".into()),
             Err(error) => problems.push(format!("the vendor boot script restore failed: {error}")),
         }
-        let _ = session.run(&stop_root_service_script(), 30, false);
     }
 
     println!("Removing the tools");
@@ -496,17 +538,19 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     }
 
     // The Home helper makes its folder again, so the Home check runs before the removal of the folders.
-    match home_control(&session, &["get"]) {
-        Ok(state) => {
-            let current_home = state.get("home").and_then(Value::as_str).unwrap_or("");
-            if current_home != target_home {
-                problems.push(format!("the Home app is {current_home}, not {target_home}"));
-            } else if !boots_to(&state, &target_home) {
-                let boot = state.get("home_appid").and_then(Value::as_str).unwrap_or("");
-                problems.push(format!("the TV boot keys select {boot}, not {target_home}"));
+    if check_home {
+        match home_control(&session, &["get"]) {
+            Ok(state) => {
+                let current_home = state.get("home").and_then(Value::as_str).unwrap_or("");
+                if current_home != target_home {
+                    problems.push(format!("the Home app is {current_home}, not {target_home}"));
+                } else if !boots_to(&state, &target_home) {
+                    let boot = state.get("home_appid").and_then(Value::as_str).unwrap_or("");
+                    problems.push(format!("the TV boot keys select {boot}, not {target_home}"));
+                }
             }
+            Err(error) => problems.push(format!("the Home app check failed: {error}")),
         }
-        Err(error) => problems.push(format!("the Home app check failed: {error}")),
     }
 
     if let Err(error) = session.run(&format!("rm -rf {}; true", leftovers(&keep_ids).join(" ")), 60, false) {
@@ -548,11 +592,13 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     for folder in existing(&session, &leftovers(&keep_ids))? {
         problems.push(format!("{folder} remains"));
     }
-    if let Err(error) = run.uninstall_deferred() {
-        problems.push(format!("the removal of a last package failed: {error}"));
+    if restore_boot_script && problems.is_empty() {
+        // The connection can end before the reply.
+        let _ = session.run(&end_root_service_script(), 30, false);
     }
+    remove_last(&mut run, &mut problems);
     let runtime_left = keep_ids.contains(&format!("{PREFIX}atl"));
-    finish(&address, &target_home, &expected_left, runtime_left, &still, &problems)
+    finish(&address, check_home.then_some(target_home.as_str()), &expected_left, runtime_left, &still, &problems)
 }
 
 fn teardown_without_root(
@@ -571,10 +617,11 @@ fn teardown_without_root(
     keep_ids.extend(kept_before.iter().map(|(id, _)| id.clone()));
 
     let runtime = format!("{PREFIX}atl");
+    let found: Vec<&str> = installed_over_sdb(&address)?.iter().map(|package| package.id.as_str()).collect();
     let plan = Plan {
         remove: setup_installed.iter().filter(|id| !keep.contains(id)).map(|id| package_name(id)).collect(),
         restore: vec!["Samsung Home at the start of the TV".into()],
-        keep: kept_before.iter().map(|(id, version)| format!("{} {version}", package_name(id))).collect(),
+        keep: kept_lines(&found, &setup_installed, &kept_before),
         android: wrappers.clone(),
         runtime_goes: setup_installed.contains(&runtime) && !keep.contains(&runtime),
         files: Vec::new(),
@@ -607,6 +654,7 @@ fn teardown_without_root(
         force_samsung_home: true,
         address: address.clone(),
         options: &options,
+        keys: None,
         record,
         deferred: Vec::new(),
     };
@@ -702,10 +750,8 @@ fn teardown_without_root(
             problems.push(format!("{folder} remains"));
         }
     }
-    if let Err(error) = run.uninstall_deferred() {
-        problems.push(format!("the removal of a last package failed: {error}"));
-    }
-    finish(&address, SAMSUNG_HOME, &expected_left, keep_ids.contains(&runtime), &remaining, &problems)
+    remove_last(&mut run, &mut problems);
+    finish(&address, Some(SAMSUNG_HOME), &expected_left, keep_ids.contains(&runtime), &remaining, &problems)
 }
 
 #[cfg(test)]
@@ -735,6 +781,14 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_without_root_names_the_packages_that_setup_did_not_install() {
+        let found = ["io.github.tizenforge.root", "io.github.tizenforge.system", "io.github.tizenforge.launcher"];
+        let installed = ["io.github.tizenforge.launcher".to_string()];
+        let kept = [("io.github.tizenforge.system".to_string(), "0.1.0".to_string())];
+        assert_eq!(kept_lines(&found, &installed, &kept), ["TizenForge System 0.1.0", "TizenForge Root"]);
+    }
+
+    #[test]
     fn a_record_keeps_packages_that_existed_before_setup() {
         let own = vec![
             ("io.github.tizenforge.system".to_string(), "0.2.0".to_string()),
@@ -761,7 +815,6 @@ mod tests {
         let open = record.changes_to_revert();
         let change = home_change(&record, &open).unwrap();
         assert_eq!(change.0, SAMSUNG_HOME);
-        assert_eq!(change.1, Some(1));
     }
 
     #[test]
@@ -795,6 +848,23 @@ mod tests {
     }
 
     #[test]
+    fn a_full_teardown_of_only_the_root_packages_needs_no_home_helper() {
+        let own = |names: &[&str]| names.iter().map(|name| (format!("{PREFIX}{name}"), "0.1.0".to_string())).collect::<Vec<_>>();
+        assert!(!needs_home_helper(&own(&["root", "sshd.root"]), false));
+        assert!(needs_home_helper(&own(&["root", "sshd.root"]), true), "the record has a Home change to undo");
+        for name in ["system", "launcher", "sshd.tools.python3"] {
+            assert!(needs_home_helper(&own(&["root", name]), false), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_process_check_keeps_the_connection() {
+        assert!(runs_ssh_root("1598 corerun TizenForge.Loader.dll --library libtizenforge_root_service.so"));
+        assert!(runs_ssh_root("1367 /opt/usr/apps/io.github.tizenforge.sshd.root/bin/TizenForge.Loader.dll"));
+        assert!(!runs_ssh_root("3835 /opt/usr/apps/io.github.tizenforge.system.root/bin/TizenForge.Loader.dll"));
+    }
+
+    #[test]
     fn system_goes_last() {
         let packages: Vec<(String, String)> = ["system", "system.root", "sshd.root", "atl", "launcher", "firewall"]
             .iter()
@@ -816,6 +886,8 @@ mod tests {
         assert!(!leftovers(&[format!("{PREFIX}root")]).contains(&"/opt/usr/home/owner/share/tizenforge-root.status".to_string()));
         let script = stop_root_service_script();
         assert!(script.contains("libtizenforge_root_service.so") && script.contains("kill"), "{script}");
+        let end = end_root_service_script();
+        assert!(end.starts_with("setsid ") && end.contains("rm -f /opt/usr/home/owner/share/tizenforge-root.status"), "{end}");
         assert!(leftovers(&[]).contains(&format!("{SDK_TMP}/tizenforge-bootstrap.pub")));
         assert!(leftovers(&[]).contains(&format!("{SDK_TMP}/tizenforge-bootstrap-user.pub")));
     }
@@ -832,13 +904,14 @@ mod tests {
     }
 
     #[test]
-    fn samsung_boot_keys_need_no_autostart() {
-        let state = serde_json::json!({"home_appid": SAMSUNG_HOME, "autostart": 0});
-        assert!(boots_to(&state, SAMSUNG_HOME));
-        let state = serde_json::json!({"home_appid": SAMSUNG_HOME, "autostart": 1});
-        assert!(!boots_to(&state, SAMSUNG_HOME));
-        let state = serde_json::json!({"home_appid": "org.example.launcher", "autostart": 0});
-        assert!(!boots_to(&state, SAMSUNG_HOME));
+    fn samsung_home_needs_its_own_start_values() {
+        let state =
+            |app: &str, autostart: i64, cold: i64| serde_json::json!({"home_appid": app, "autostart": autostart, "cold_boot": cold});
+        assert!(boots_to(&state(SAMSUNG_HOME, 1, 1), SAMSUNG_HOME));
+        assert!(!boots_to(&state(SAMSUNG_HOME, 0, 1), SAMSUNG_HOME), "the TV opens live TV");
+        assert!(!boots_to(&state(SAMSUNG_HOME, 1, 2), SAMSUNG_HOME), "the value of the Launcher stays");
+        assert!(!boots_to(&state("org.example.launcher", 1, 2), SAMSUNG_HOME));
+        assert!(boots_to(&state("org.example.launcher", 1, 2), "org.example.launcher"));
     }
 
     #[test]

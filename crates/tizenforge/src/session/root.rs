@@ -117,15 +117,29 @@ fn ssh_command(host: &str, login: SshLogin, script: &str) -> Command {
     command
 }
 
-fn ssh_error(host: &str, capture: &Capture) -> Option<Error> {
+fn host_key_changed(capture: &Capture) -> bool {
+    let stderr = String::from_utf8_lossy(&capture.stderr);
+    capture.code == 255 && (stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"))
+}
+
+/// Asks one time in a terminal. A changed key can also mean that another device answers, so the default is no.
+fn offer_to_forget_host_key(host: &str, login: SshLogin) -> Result<bool> {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !crate::setup::ui::interactive() || ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return Ok(false);
+    }
+    eprintln!("The host key of {} at {host} changed. This is normal after a new installation of {0}.", login.label);
+    Ok(crate::setup::ui::yes_no("Remove the old key from known_hosts?", false)? && crate::setup::forget_host_key(host, login.port))
+}
+
+fn ssh_error(host: &str, login: SshLogin, capture: &Capture) -> Option<Error> {
     if capture.timed_out {
         return Some(Error::message(format!("the SSH command on {host} timed out")));
     }
-    let stderr = String::from_utf8_lossy(&capture.stderr);
-    if capture.code == 255 && (stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"))
-    {
+    if host_key_changed(capture) {
         return Some(Error::message(format!(
-            "the SSH host key of {host} changed. Remove the old key with `ssh-keygen -R '{host}'`, then try again"
+            "the SSH host key of {host} changed. Remove the old key with `ssh-keygen -R '{}'`, then try again",
+            crate::setup::known_host(host, login.port)
         )));
     }
     None
@@ -170,7 +184,10 @@ fn transport_error(host: &str, login: SshLogin, capture: &Capture) -> Option<Err
 fn ssh_run(host: &str, login: SshLogin, script: &str, timeout: u64) -> Result<Capture> {
     let child = ssh_command(host, login, script).spawn().map_err(|error| Error::message(format!("cannot run ssh: {error}")))?;
     let capture = wait_with_timeout(child, None, Duration::from_secs(timeout))?;
-    if let Some(error) = ssh_error(host, &capture) {
+    if host_key_changed(&capture) && offer_to_forget_host_key(host, login)? {
+        return ssh_run(host, login, script, timeout);
+    }
+    if let Some(error) = ssh_error(host, login, &capture) {
         return Err(error);
     }
     Ok(capture)
@@ -246,7 +263,7 @@ fn write_file(host: &str, login: SshLogin, data: &[u8], remote_path: &str, mode:
     );
     let child = ssh_command(host, login, &script).spawn().map_err(|error| Error::message(format!("cannot run ssh: {error}")))?;
     let capture = wait_with_timeout(child, Some(data), Duration::from_secs(timeout.max(1)))?;
-    if let Some(error) = ssh_error(host, &capture) {
+    if let Some(error) = ssh_error(host, login, &capture) {
         return Err(error);
     }
     if capture.code != 0 {
@@ -271,20 +288,12 @@ pub fn user_push_file(host: &str, data: &[u8], remote_path: &str, mode: u32, tim
 
 /// Pushes data to a TV path over SDB `sync:` as the SDK user.
 pub fn sdk_sync_push(host: &str, data: &[u8], remote: &str, mode: u32) -> Result<()> {
-    let _guard = lock::exclusive()?;
-    let sdb = sdb::connect(host, Duration::from_secs(120))?;
-    let result = sdb::sync_push(host, &sdb, data, remote, mode);
-    sdb::close(sdb);
-    result
+    sdb_operation(host, 120, SDB_ATTEMPTS, |sdb| sdb::sync_push(host, sdb, data, remote, mode))
 }
 
 /// Returns the metadata of a TV path over SDB `sync:` STAT.
 pub fn sdk_stat(host: &str, remote: &str) -> Result<Option<tizenforge_sdb::SyncStat>> {
-    let _guard = lock::exclusive()?;
-    let sdb = sdb::connect(host, Duration::from_secs(30))?;
-    let result = sdb.sync_stat(remote).map_err(|error| Error::link(host, error));
-    sdb::close(sdb);
-    result
+    sdb_operation(host, 30, SDB_ATTEMPTS, |sdb| sdb.sync_stat(remote).map_err(|error| Error::link(host, error)))
 }
 
 /// Returns true when a TV path exists, over SDB `sync:` STAT.
@@ -297,45 +306,82 @@ pub fn sdk_exist_many(host: &str, paths: &[String]) -> Result<Vec<bool>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let _guard = lock::exclusive()?;
-    let sdb = sdb::connect(host, Duration::from_secs(30))?;
-    // Each answer takes about 0.1 s, so the paths share a few parallel streams.
-    let workers = paths.len().min(8);
-    let result = std::thread::scope(|scope| {
-        let stat = |first: usize| {
-            let sdb = &sdb;
-            let paths = paths.iter().enumerate().skip(first).step_by(workers);
-            scope.spawn(move || paths.map(|(index, path)| Ok((index, sdb.sync_stat(path)?.is_some()))).collect::<Vec<_>>())
-        };
-        let threads: Vec<_> = (0..workers).map(stat).collect();
+    sdb_operation(host, 30, SDB_ATTEMPTS, |sdb| {
+        // Each answer takes about 0.1 s, so the paths share a few parallel streams.
+        let workers = paths.len().min(8);
         let mut found = vec![false; paths.len()];
-        for answer in threads.into_iter().flat_map(|thread| thread.join().expect("a STAT thread does not panic")) {
-            let (index, present) = answer.map_err(|error: tizenforge_sdb::Error| Error::link(host, error))?;
-            found[index] = present;
-        }
+        std::thread::scope(|scope| -> Result<()> {
+            let threads: Vec<_> = (0..workers)
+                .map(|first| {
+                    let paths = paths.iter().enumerate().skip(first).step_by(workers);
+                    scope.spawn(move || {
+                        paths.map(|(index, path)| sdb.sync_stat(path).map(|stat| (index, stat.is_some()))).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for answer in threads.into_iter().flat_map(|thread| thread.join().expect("a STAT thread does not panic")) {
+                let (index, present) = answer.map_err(|error: tizenforge_sdb::Error| Error::link(host, error))?;
+                found[index] = present;
+            }
+            Ok(())
+        })?;
         Ok(found)
-    });
-    sdb::close(sdb);
-    result
+    })
 }
 
 /// Returns the names in a TV folder over SDB `sync:` LIST.
 pub fn sdk_list(host: &str, folder: &str) -> Result<Vec<String>> {
-    let _guard = lock::exclusive()?;
-    let sdb = sdb::connect(host, Duration::from_secs(30))?;
-    let result = sdb.sync_list(folder).map_err(|error| Error::link(host, error));
-    sdb::close(sdb);
-    Ok(result?.into_iter().map(|entry| entry.name).filter(|name| name != "." && name != "..").collect())
+    sdb_operation(host, 30, SDB_ATTEMPTS, |sdb| {
+        let entries = sdb.sync_list(folder).map_err(|error| Error::link(host, error))?;
+        Ok(entries.into_iter().map(|entry| entry.name).filter(|name| name != "." && name != "..").collect())
+    })
 }
 
 /// Reads output from a named SDB service under the host lock.
 pub fn service(host: &str, name: &str, timeout: u64) -> Result<String> {
-    let _guard = lock::exclusive()?;
-    let sdb = sdb::connect(host, Duration::from_secs(timeout.max(1)))?;
-    let deadline = Instant::now() + Duration::from_secs(timeout.max(1) + 30);
-    let result = sdb::read_service(host, &sdb, name, deadline);
-    sdb::close(sdb);
-    result
+    // An uninstall reply can be lost after the TV removed the package, so do not repeat it.
+    let attempts = if name.contains("vd_appuninstall") { 1 } else { SDB_ATTEMPTS };
+    sdb_operation(host, timeout, attempts, |sdb| {
+        let deadline = Instant::now() + Duration::from_secs(timeout.max(1) + 30);
+        sdb::read_service(host, sdb, name, deadline)
+    })
+}
+
+const SDB_ATTEMPTS: u32 = 3;
+const SDB_RETRY_DELAY: Duration = Duration::from_millis(400);
+
+fn is_sdb_reset(error: &Error) -> bool {
+    let Error::Link(text) = error else {
+        return false;
+    };
+    let text = text.to_ascii_lowercase();
+    ["connection reset", "broken pipe", "os error 104", "os error 32"].iter().any(|part| text.contains(part))
+}
+
+fn retry_sdb<T>(attempts: u32, delay: Duration, mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    let attempts = attempts.max(1);
+    let mut last = None;
+    for index in 0..attempts {
+        if index > 0 {
+            std::thread::sleep(delay * index);
+        }
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_sdb_reset(&error) && index + 1 < attempts => last = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last.expect("at least one attempt"))
+}
+
+fn sdb_operation<T>(host: &str, timeout: u64, attempts: u32, mut operation: impl FnMut(&tizenforge_sdb::Sdb) -> Result<T>) -> Result<T> {
+    retry_sdb(attempts, SDB_RETRY_DELAY, || {
+        let _guard = lock::exclusive()?;
+        let sdb = sdb::connect(host, Duration::from_secs(timeout.max(1)))?;
+        let result = operation(&sdb);
+        sdb::close(sdb);
+        result
+    })
 }
 
 /// Returns whether the TV accepts an SDB connection under the host lock.
@@ -394,7 +440,40 @@ mod tests {
     #[test]
     fn a_changed_host_key_names_the_key_to_remove() {
         let capture = failed("Host key verification failed.");
-        let error = ssh_error("192.168.64.10", &capture).unwrap();
-        assert!(error.to_string().contains("ssh-keygen -R '192.168.64.10'"));
+        let error = |login| ssh_error("192.168.64.10", login, &capture).unwrap().to_string();
+        assert!(error(ROOT_LOGIN).contains("ssh-keygen -R '192.168.64.10'"));
+        assert!(error(USER_LOGIN).contains("ssh-keygen -R '[192.168.64.10]:2222'"));
+    }
+
+    #[test]
+    fn a_transient_sdb_reset_is_tried_again() {
+        let mut calls = 0;
+        let result: Result<()> = retry_sdb(3, Duration::ZERO, || {
+            calls += 1;
+            if calls < 2 { Err(Error::link("192.0.2.1", "Connection reset by peer (os error 104)")) } else { Ok(()) }
+        });
+        assert!(result.is_ok());
+        assert_eq!(calls, 2);
+        let mut calls = 0;
+        let result: Result<()> = retry_sdb(3, Duration::ZERO, || {
+            calls += 1;
+            Err(Error::link("192.0.2.1", "Connection reset by peer (os error 104)"))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 3);
+        let mut calls = 0;
+        let result: Result<()> = retry_sdb(3, Duration::ZERO, || {
+            calls += 1;
+            Err(Error::message("not a link error"))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+        let mut calls = 0;
+        let result: Result<()> = retry_sdb(3, Duration::ZERO, || {
+            calls += 1;
+            Err(Error::link("192.0.2.1", "Connection refused (os error 111)"))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1, "a refused connection is not a transient reset");
     }
 }

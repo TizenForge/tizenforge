@@ -48,7 +48,7 @@ pub(crate) fn detect_runtime(host: &dyn Host) -> Result<Runtime> {
 
 const HOME_CONTROL: &str = include_str!("home_control.py");
 
-const CHECK_LIBRARIES: &[(&str, &[&str])] = &[
+pub(crate) const CHECK_LIBRARIES: &[(&str, &[&str])] = &[
     ("libc.so.6", &["getuid", "sigaction", "epoll_create1", "write", "open"]),
     ("libm.so.6", &["cos", "sqrt"]),
     ("libdl.so.2", &["dlopen", "dlsym", "dlclose", "dlerror"]),
@@ -228,15 +228,32 @@ fn check_libraries(host: &dyn Host) -> Result<Value> {
         r#"missing=
 libraries=1
 symbols=0
+loaded=0
 cache=$(/usr/sbin/ldconfig -p 2>/dev/null)
 add() { if [ -n "$missing" ]; then missing="$missing; $1"; else missing=$1; fi; }
-if [ ! -e /lib/ld-linux.so.3 ] && [ ! -e /lib/ld-linux-armhf.so.3 ]; then add 'cannot find /lib/ld-linux.so.3'; fi
+loader=
+for candidate in /lib/ld-linux.so.3 /lib/ld-linux-armhf.so.3; do
+    if [ -x "$candidate" ]; then loader=$candidate; break; fi
+done
+if [ -z "$loader" ]; then add 'cannot find /lib/ld-linux.so.3'; fi
 check() {
     lib=$1
     shift
     file=$(printf '%s\n' "$cache" | awk -v name="$lib" '$1 == name { print $NF; exit }')
+    if [ -z "$file" ]; then
+        for dir in /lib /usr/lib /lib/arm-linux-gnueabi /usr/lib/arm-linux-gnueabi /lib/arm-linux-gnueabihf /usr/lib/arm-linux-gnueabihf /opt/usr/lib; do
+            if [ -e "$dir/$lib" ]; then file=$dir/$lib; break; fi
+        done
+    fi
     if [ -z "$file" ]; then add "$lib: not found"; return; fi
     libraries=$((libraries + 1))
+    if [ -n "$loader" ]; then
+        if output=$("$loader" --list "$file" 2>&1); then
+            loaded=$((loaded + 1))
+        else
+            add "$lib does not load: $(printf '%s' "$output" | tr '\n' ' ')"
+        fi
+    fi
     for symbol in "$@"; do
         if grep -a -q -F -e "$symbol" "$file"; then symbols=$((symbols + 1)); else add "$lib has no $symbol"; fi
     done
@@ -247,7 +264,7 @@ check() {
         script.push_str(&format!("check {} {}\n", q(library), symbols.iter().map(|symbol| q(symbol)).collect::<Vec<_>>().join(" ")));
     }
     script.push_str(
-        "if [ -n \"$missing\" ]; then printf 'err %s\\n' \"$missing\"; else printf 'ok %d %d\\n' \"$libraries\" \"$symbols\"; fi\n",
+        "if [ -n \"$missing\" ]; then printf 'err %s\\n' \"$missing\"; else printf 'ok %d %d %d\\n' \"$libraries\" \"$symbols\" \"$loaded\"; fi\n",
     );
     let output = host.run(&script, 60, false)?;
     let line = output.lines().rev().find(|line| line.starts_with("ok ") || line.starts_with("err ")).unwrap_or("");
@@ -256,10 +273,9 @@ check() {
     }
     if let Some(result) = line.strip_prefix("ok ") {
         let mut fields = result.split_whitespace();
-        if let (Some(libraries), Some(symbols)) =
-            (fields.next().and_then(|value| value.parse::<u64>().ok()), fields.next().and_then(|value| value.parse::<u64>().ok()))
-        {
-            return Ok(serde_json::json!({"libraries": libraries, "symbols": symbols}));
+        let number = |fields: &mut std::str::SplitWhitespace<'_>| fields.next().and_then(|value| value.parse::<u64>().ok());
+        if let (Some(libraries), Some(symbols), Some(loaded)) = (number(&mut fields), number(&mut fields), number(&mut fields)) {
+            return Ok(serde_json::json!({"libraries": libraries, "symbols": symbols, "loaded": loaded}));
         }
     }
     Err(Error::message("the TV gave no result for the library check"))

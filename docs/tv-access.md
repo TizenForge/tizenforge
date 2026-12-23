@@ -12,7 +12,7 @@ The TV has two Home settings. The Home button setting selects the app that the H
 
 - `tizenforge home` prints both settings. With `--json` or in a pipe, it prints the values of the TV. When TizenForge Startup is the Home app, it also prints `chosen`, the app that Startup opens.
 - `tizenforge home set <app>` changes both settings and needs root. `<app>` is a tool name, an app ID or `samsung`. When Startup is the Home app, the command changes `chosen`. `tizenforge home set --tv <app>` replaces Startup.
-- `tizenforge home set --boot <app>` changes only the start setting and needs no root. With `samsung`, the TV opens live TV at its start, which is the default of Samsung.
+- `tizenforge home set --boot <app>` changes only the start setting and needs no root. With `samsung`, the TV opens Samsung Home at its start.
 - `tizenforge vconf get <key>...` prints the type and value of each key.
 - `tizenforge vconf set <type> <key> <value>...` writes one or more keys and reads them back. The types are `string`, `int`, `double` and `bool`.
 - `tizenforge power on` sends a Wake-on-LAN packet from the PC and waits for SDB. It needs no root. It uses `--mac`, then the neighbour table of the PC, then the last MAC address that it saved. If the TV is already on, tizenforge sends no packet. In standby the S90C ignores Wake-on-LAN while its network still answers. tizenforge then waits up to 1200 s until the network stops, and sends the packet after that. The network stopped after about 2 minutes in one measurement and after about 9 minutes in another.

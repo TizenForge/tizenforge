@@ -129,10 +129,28 @@ pub fn write_boot_script(host: &dyn Host, home: Option<&str>) -> Result<()> {
     }
 }
 
-fn wait_port(host: &str, port: u16, seconds: u64) -> Result<()> {
-    crate::session::wait_port(host, port, Duration::from_secs(seconds)).map_err(|_| {
-        Error::message(format!("SSH (Root) on {host} did not open port {port}. Open TizenForge SSH (Root) on the TV and try again"))
-    })
+/// What the root setup needs before SSH (Root) can answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RootAccess {
+    /// No root service runs. Install the packages and write the boot script.
+    Install,
+    /// The root service runs, but SSH (Root) does not open port 22. Install the packages again.
+    Repair,
+    /// SSH (Root) opens port 22.
+    Login,
+}
+
+fn root_access(service_active: bool, ssh_port_open: bool) -> RootAccess {
+    match (service_active, ssh_port_open) {
+        (false, _) => RootAccess::Install,
+        (true, false) => RootAccess::Repair,
+        (true, true) => RootAccess::Login,
+    }
+}
+
+fn write_tv_boot_script(host: &dyn Host) -> Result<()> {
+    let home = if crate::install::pkgmgr_has(host, SYSTEM_PACKAGE)? { Some(STARTUP_APP) } else { None };
+    write_boot_script(host, home)
 }
 
 pub(crate) fn default_public_keys() -> Vec<PathBuf> {
@@ -267,21 +285,41 @@ fn ssh_login_message(host: &str) -> String {
 /// here, because it has no earlier install step.
 pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<()> {
     if !host.has_root()? {
-        if !root_service_active(host)? {
-            if !crate::install::pkgmgr_has(host, ROOT_PACKAGE)? {
+        let service_active = root_service_active(host)?;
+        let port_open = if service_active {
+            // After the restart Startup autostarts SSH (Root). Wait for the port and confirm the login.
+            stage_key(host, ssh_keys, "root", false)?;
+            crate::session::wait_port(host.host(), 22, Duration::from_secs(30)).is_ok()
+        } else {
+            false
+        };
+        match root_access(service_active, port_open) {
+            RootAccess::Install => {
+                if !crate::install::pkgmgr_has(host, ROOT_PACKAGE)? {
+                    ensure_package(host, "root", sources)?;
+                }
+                if !crate::install::pkgmgr_has(host, SSH_ROOT_PACKAGE)? {
+                    ensure_package(host, "ssh-root", sources)?;
+                }
+                stage_key(host, ssh_keys, "root", ask_keys)?;
+                write_tv_boot_script(host)?;
+                return Err(Error::RestartNeeded(
+                    "TizenForge Root is installed. The TV must restart once to finish root setup".to_string(),
+                ));
+            }
+            RootAccess::Repair => {
+                // The root service heartbeat does not prove that SSH (Root) starts. Install the current
+                // packages and make Startup the boot Home app, so the next boot starts SSH (Root).
+                eprintln!("  SSH (Root) did not open port 22. Installing the current TizenForge Root and SSH (Root).");
                 ensure_package(host, "root", sources)?;
-            }
-            if !crate::install::pkgmgr_has(host, SSH_ROOT_PACKAGE)? {
                 ensure_package(host, "ssh-root", sources)?;
+                write_tv_boot_script(host)?;
+                return Err(Error::RestartNeeded(
+                    "TizenForge Root and SSH (Root) are updated. The TV must restart once to start SSH (Root)".to_string(),
+                ));
             }
-            stage_key(host, ssh_keys, "root", ask_keys)?;
-            let home = if crate::install::pkgmgr_has(host, SYSTEM_PACKAGE)? { Some(STARTUP_APP) } else { None };
-            write_boot_script(host, home)?;
-            return Err(Error::RestartNeeded("TizenForge Root is installed. The TV must restart once to finish root setup".to_string()));
+            RootAccess::Login => {}
         }
-        // After the restart Startup autostarts SSH (Root). Wait for the port and confirm the login.
-        stage_key(host, ssh_keys, "root", false)?;
-        wait_port(host.host(), 22, 30)?;
         if !host.has_root()? {
             return Err(Error::message(ssh_login_message(host.host())));
         }
@@ -318,4 +356,16 @@ pub fn root_session(host: &str) -> Result<Session> {
         return Ok(session);
     }
     Err(Error::message(format!("tizenforge has no root access to {host}. Run `tizenforge setup` to finish root setup")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_active_root_service_without_ssh_root_repairs_the_packages() {
+        assert_eq!(root_access(false, false), RootAccess::Install);
+        assert_eq!(root_access(true, false), RootAccess::Repair);
+        assert_eq!(root_access(true, true), RootAccess::Login);
+    }
 }

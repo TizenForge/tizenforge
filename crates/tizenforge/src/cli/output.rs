@@ -68,7 +68,7 @@ pub fn home_label(state: &Value) -> Option<String> {
 /// What the TV opens at its start. Without the automatic start of Home, the TV opens live TV.
 pub fn boot_label(state: &Value) -> Option<String> {
     match state["autostart"].as_i64()? {
-        0 => Some("Live TV, the Samsung default".into()),
+        0 => Some("Live TV".into()),
         _ => state["home_appid"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn home_shows_the_button_and_the_start_of_the_tv() {
         let samsung = json!({"home": SAMSUNG_HOME, "home_appid": SAMSUNG_HOME, "autostart": 0});
-        assert_eq!(home(&samsung, false), "Home button  Samsung Home\nTV start     Live TV, the Samsung default");
+        assert_eq!(home(&samsung, false), "Home button  Samsung Home\nTV start     Live TV");
         let startup = "io.github.tizenforge.system.startup";
         let launcher = "io.github.tizenforge.launcher";
         let chosen = json!({"home": startup, "chosen": launcher, "home_appid": startup, "autostart": 1});
