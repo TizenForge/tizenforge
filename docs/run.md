@@ -9,7 +9,7 @@
   - System stays while its app Startup is the Home app. Use `tizenforge teardown` for it.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
 
-`log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](cli.md#output-contract) describes.
+`log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](#output) describes.
 
 These commands use SDB for package installs and starts. Commands that read files or the package database of the TV use SSH (Root): a Home change, logs, screenshots and stop. [Root](#root-and-autostart) describes the other root parts.
 
@@ -60,6 +60,16 @@ With autostart, tizenforge sets `app_onboot` and `app_autorestart` in the packag
 With `--root`, tizenforge also creates the data folder `/home/owner/apps_rw/<package>/data` of a package with a service, with owner `owner`, group `system_share`, mode `2755` and SMACK label `User::Pkg::<package>`. `install` fails when a service does not start, but it still starts the other services. It starts the Home app again when the install ended it.
 
 Some packages work only with root, for example SSH (Root) and Firewall. With `--root`, tizenforge uses SSH (Root). When SSH (Root) is not ready, tizenforge can start the root setup after a question in a terminal. It installs nothing when this fails. Without `--root`, it only warns when the project did not test the firmware.
+
+## Output
+
+| Command | Terminal | Redirected standard output |
+| --- | --- | --- |
+| status, install, uninstall, home, run, key, screenshot, power, push, pull, vconf | Short summary by default. Use `--json` for the script format. | Preserve the JSON schema, including scalar strings, and exit status. |
+| check, setup, teardown, report | Readable text with status words or symbols. | Plain text. No terminal color codes. |
+| exec, ssh, log, lock | Preserve the command or log stream. | Preserve the command or log stream. |
+
+Questions, download progress and diagnostics belong on standard error. JSON selection changes presentation only. It never grants permission. Keep the existing flags for unattended installation. Avoid redraws and color-only distinctions. Respect `NO_COLOR`.
 
 ## Certificates
 
