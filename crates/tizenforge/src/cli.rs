@@ -317,9 +317,9 @@ pub enum Commands {
         #[arg(required = true, num_args = 1.., value_name = "ARGUMENTS")]
         args: Vec<String>,
     },
-    /// Wake the TV with Wake-on-LAN, or turn it off or restart it.
+    /// Turn the TV on or off, or restart it.
     #[command(
-        after_help = "on       Wake the TV over the network. Works better with root\noff      Press the power key, so that the TV goes to standby. Needs root\nreboot   Restart the TV and wait for its Home app. Needs root"
+        after_help = "on       Turn the TV on over the network. From standby it needs root\noff      Press the power key, so that the TV goes to standby. Needs root\nreboot   Restart the TV and wait for its Home app. Needs root"
     )]
     Power {
         #[command(flatten)]
@@ -705,7 +705,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                     })?;
                 }
                 "off" => {
-                    let result = power::power_off(&session, 600)?;
+                    let result = power::power_off(&session, 60)?;
                     output.print(&result, || {
                         if result.off { "The TV is in standby." } else { "The TV did not answer. No key was sent." }.into()
                     })?;

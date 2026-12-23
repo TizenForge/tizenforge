@@ -278,8 +278,7 @@ pub fn health(host: &dyn crate::session::Host) -> Result<String> {
     Ok(output)
 }
 
-// After the power key, the TV stays in standby with SDB while services hold a standby lock. One missed answer can be
-// a Wi-Fi gap, so the TV is off only after two misses in a row.
+// One missed answer can be a Wi-Fi gap, so the TV is off only after two misses in a row.
 fn wait_until_off<T, S, R>(timeout: u64, mut elapsed: T, mut sleep: S, mut reachable: R) -> Option<u64>
 where
     T: FnMut() -> f64,
@@ -307,22 +306,23 @@ where
 const STANDBY_STATE: &str =
     "vconftool get memory/pm/state; dlogutil -d 2>/dev/null | grep -E 'Locked standby state|Can not change to power off' | tail -n 2";
 
-/// Presses the power key and waits until the TV no longer answers on the SDB port.
+/// Presses the power key and waits until the TV is in standby or no longer answers on the SDB port.
 pub fn power_off(session: &Session, timeout: u64) -> Result<OffResult> {
     if !session.reachable(5) {
         return Ok(OffResult { off: false, seconds: 0 });
     }
     let _ = learn_mac(session.host());
+    let standby = || session.read("vconftool get memory/pm/state").is_ok_and(|text| in_standby(&text));
+    if standby() {
+        return Ok(OffResult { off: true, seconds: 0 });
+    }
     session.run("input_keyevent XF86PowerOff", 30, true)?;
     let start = Instant::now();
-    match wait_until_off(timeout, || start.elapsed().as_secs_f64(), std::thread::sleep, || session.reachable(5)) {
+    match wait_until_off(timeout, || start.elapsed().as_secs_f64(), std::thread::sleep, || !standby() && session.reachable(5)) {
         Some(seconds) => Ok(OffResult { off: true, seconds }),
         None => {
             let state = session.run(STANDBY_STATE, 60, false).unwrap_or_else(|error| error.to_string());
-            Err(Error::message(format!(
-                "the TV still answers on port {SDB_PORT} {timeout} s after the power key, so it is in standby: {}",
-                tail_chars(state.trim(), 400)
-            )))
+            Err(Error::message(format!("the TV is not in standby {timeout} s after the power key: {}", tail_chars(state.trim(), 400))))
         }
     }
 }
