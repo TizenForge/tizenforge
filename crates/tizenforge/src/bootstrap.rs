@@ -19,7 +19,7 @@ const ROOT_PACKAGE: &str = "io.github.tizenforge.root";
 /// The package that provides Startup, the boot Home app.
 const SYSTEM_PACKAGE: &str = "io.github.tizenforge.system";
 /// The app that becomes the boot Home app in the first stage.
-const STARTUP_APP: &str = "io.github.tizenforge.system.startup";
+pub(crate) const STARTUP_APP: &str = "io.github.tizenforge.system.startup";
 /// The package that serves SSH (Root).
 const SSH_ROOT_PACKAGE: &str = "io.github.tizenforge.sshd.root";
 /// The public key file that SSH (Root) imports.

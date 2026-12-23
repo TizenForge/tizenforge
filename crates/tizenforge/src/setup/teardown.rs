@@ -301,7 +301,12 @@ fn finish(
     }
     if problems.is_empty() {
         forget(address)?;
+        let opens_samsung = home == Some(SAMSUNG_HOME);
         let home = home.map_or("The Home app did not change".to_string(), |home| format!("The Home button opens {}", package_name(home)));
+        if opens_samsung {
+            // The Launcher has ended, and live TV shows behind it.
+            super::show_app(&Session::new(address), SAMSUNG_HOME, SAMSUNG_HOME);
+        }
         println!("{} The teardown is complete. {home}.", ui::success());
         println!("Restart the TV to end the last services. {}", super::RESTART_STEPS);
         println!("To set up the TV again, run `tizenforge setup`.");

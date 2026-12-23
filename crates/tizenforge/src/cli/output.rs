@@ -52,6 +52,9 @@ pub fn name(id: &str) -> String {
     if id == SAMSUNG_HOME {
         return "Samsung Home".into();
     }
+    if id == crate::bootstrap::STARTUP_APP {
+        return "Startup".into();
+    }
     manifest::manifest().packages.iter().find(|p| p.id == id).map_or_else(|| line(id), |p| p.title.clone())
 }
 
