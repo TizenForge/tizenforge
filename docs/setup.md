@@ -1,6 +1,6 @@
 # Set up a TV
 
-`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` makes Samsung Home the Home app again and removes what setup installed. `tizenforge reset` removes every TizenForge change, also without a setup record.
+`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` makes Samsung Home the Home app again and removes what setup installed. `tizenforge reset` removes the TizenForge packages and their changes, also without a setup record. Setup normally uses root. For a TV without root, see [Set up without root](#set-up-without-root).
 
 The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2`. Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
 
@@ -37,7 +37,7 @@ The third part has these steps, in this order:
 2. `home`: make Startup the Home app. Startup opens the Launcher.
 3. The optional packages that you select: `firewall`, `ssh-user`, `ssh-root`, `python3`, `strace` and `atl`.
 
-For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup asks which of the two SSH packages it adds. `--with firewall,ssh-root` selects packages without a question, and `--with none` selects no more packages.
+For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup asks which of the two SSH packages it adds. `--with firewall,ssh-root` selects packages without a question, and `--with none` selects no more packages. With `--with`, also name the SSH package that a tool needs, for example `--with ssh-user,strace`.
 
 To add packages later, run `tizenforge setup` again, or for example `tizenforge setup --with atl`. The packages of the earlier setup stay selected.
 
@@ -54,13 +54,28 @@ These are the optional packages:
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
-`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and it installs no optional package unless `--with` names it.
+`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and it adds no optional package unless `--with` names it.
+
+## Set up without root
+
+```sh
+tizenforge setup --no-root
+```
+
+This setup never uses root. It installs System and Launcher, makes Startup the Home app and offers only the tools that need no root, for example `ssh-user` and `atl`. It does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. No TV test of this setup exists yet.
+
+- When a normal setup cannot get root, it offers `c` to continue without root. A script must give `--no-root`.
+- Startup starts the services. The TV itself does not start them at boot.
+- To test the Home app, setup opens Startup, because only root can press the Home key.
+- `--ssh-key` needs root. Pair a device with the app SSH (User) instead.
+- The setup record keeps this choice, so `tizenforge setup --remove` also works without root. On another PC, add `--no-root`.
+- A later `tizenforge setup` with root adds `system-root`.
 
 ## Checks
 
 After each step, setup does a check on the TV:
 
-- A package must be in the package database with the expected version, and its services that start at boot must run.
+- A package must be in the package database, and its services that start at boot must run.
 - For `home`, the Home app must be Startup, and Startup must open the Launcher. Setup closes the Launcher, presses the Home key and waits until the Launcher runs.
 - For `ssh-root`, port 22 of the TV must answer, and for `ssh-user`, port 2222. With keys, `ssh` must log in as `root` or as `owner`.
 
@@ -71,7 +86,7 @@ When a check fails, setup prints the error and asks what to do:
 - `s` stops. A second `tizenforge setup` continues at the failed step.
 - `r` rolls back all changes of setup.
 
-Without a terminal, setup stops. `--on-failure continue`, `--on-failure stop` and `--on-failure rollback` select the answer before the start. Without a connection or root, setup cannot continue with the next step.
+Without a terminal, setup stops. `--on-failure continue`, `--on-failure stop` and `--on-failure rollback` select the answer before the start. After a failure of root, `--on-failure continue` stops too.
 
 ## The record
 
@@ -100,19 +115,19 @@ tizenforge reset --dry-run
 tizenforge reset
 ```
 
-`tizenforge reset` removes every change of TizenForge from the TV. It does not need the setup record, so it also works after a manual install or on a TV that another PC set up. It gets root first, then it does these steps:
+`tizenforge reset` removes the TizenForge packages and their changes from the TV. It does not remove the boot hook of TizenForge Root. If you use that app, select `Remove access` in it and restart the TV before the reset. Reset does not need the setup record, so it also works after a manual install or on a TV that another PC set up. It gets root first, then it does these steps:
 
 1. It makes Samsung Home the Home app again. This also sets the automatic start of Smart Hub back. When the setup record has the cold boot setting from before setup, reset sets it back too.
-2. It waits until TizenForge System gives the remote controls back to the TV.
-3. It uninstalls all packages with an ID that starts with `io.github.tizenforge.`: the Android apps if you agree, the optional packages, the ATL runtime, the Launcher and System. This also stops the services of System, the keys service and TizenForge SSH.
+2. It waits until TizenForge System (Root) gives the remote controls back to the TV.
+3. It uninstalls all packages with an ID that starts with `io.github.tizenforge.`: the Android apps if you agree, the optional packages, the ATL runtime, the Launcher, System (Root) and System. This also stops the services of System, the keys service and TizenForge SSH.
 4. It deletes the firewall chain `TF_FIREWALL` and its rules for IPv4 and IPv6. The option `wifi waits` of the firewall sets `AutoConnect=false` in saved WiFi profiles and names them in `/var/lib/connman/tizenforge-firewall.wifi`. When that list exists, the reset sets `AutoConnect=true` again in these profiles and deletes the list. It does this also when the firewall was removed from the TV menu before the reset.
 5. It stops the TizenForge processes that remain.
-6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge`. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Only the installer of System uses them, so they go with System. Run `install-keys.sh` again after a new setup.
+6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge`. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Only the installer of System (Root) uses them, so they go with System. Run `install-keys.sh` again after a new setup.
 7. It stops the root session of tizenforge and deletes its folder.
 
 Reset finds the Android apps by the file `shared/res/app/<package ID>.apk` in each package. It lists them and asks about them in a separate question. `--apps` removes them without this question. Without them, the ATL runtime is gone, so these apps do not start.
 
-Reset asks before it starts, because the removal deletes the data of the apps, for example the Launcher settings and the SSH keys. `--yes` confirms without a question. `--dry-run` shows the list and does nothing. Reset does not change Developer Mode.
+Reset asks before it starts, because the removal deletes the data of the apps, for example the Launcher settings and the SSH keys. `--yes` confirms without a question. `--dry-run` shows the list and removes nothing, but it also needs root. Reset does not change Developer Mode.
 
 After the reset, tizenforge checks the TV: Samsung Home must be the Home app, and no TizenForge package, firewall chain, copy of the remote controls, process or staging folder must remain. It prints each change that it could not undo. A restart of the TV removes the firewall rules and the copies of the remote controls that remain. Reset also deletes the setup record of the TV on the PC.
 
@@ -123,7 +138,7 @@ By default, setup downloads the `<package id>.tpk` files of the GitHub release o
 - `--from-source` builds each package from its pinned flake. This needs Nix.
 - `--flake NAME=REF` builds one package from a flake, for example `--flake launcher=path:../launcher`.
 
-- `--packages FOLDER` installs the `<package id>.tpk` files of a folder. tizenforge signs an unsigned file with `tizenforge-sign`, so an unsigned file needs the Nix package of tizenforge. The release binary installs only signed files.
+- `--packages FOLDER` installs the `<package id>.tpk` files of a folder. tizenforge keeps the signature of a signed file and signs an unsigned file with the public development certificates.
 
 The SSH tools come from the release of TizenForge SSH, and `--from-source` builds them from its flake.
 
@@ -152,6 +167,7 @@ tizenforge report
 - the setup record;
 - the model, the Tizen version and the firmware of the TV;
 - the TizenForge packages and their versions, and the Home app;
-- the last lines of the log files of the TizenForge packages, of the package installer and of the kernel.
+- the results of `tizenforge check`;
+- with `--root`, the last lines of the log files of the TizenForge packages, of the package installer and of the kernel.
 
 tizenforge removes the TV address, the DUID, MAC addresses, IP addresses, email addresses, the user name, the host name of the PC and the home folder. Read the file before you send it. Attach it to a new issue at https://github.com/TizenForge/tizenforge/issues.

@@ -40,9 +40,9 @@ pub struct Root {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    /// Set up Launcher and services or undo setup. Needs root.
+    /// Set up Launcher and services or undo setup. Uses root by default.
     #[command(
-        after_help = "Preview installation or removal before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --remove --dry-run"
+        after_help = "Preview installation or removal before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --no-root --dry-run\n  tizenforge setup --remove --dry-run"
     )]
     Setup {
         /// TV address to save for later commands
@@ -53,6 +53,9 @@ pub enum Commands {
         /// Restore Samsung Home and remove what setup installed
         #[arg(long)]
         remove: bool,
+        /// Do not use root. Leaves out the tools that need it
+        #[arg(long)]
+        no_root: bool,
         /// With --remove, include pre-existing packages
         #[arg(long, requires = "remove")]
         all: bool,
@@ -78,7 +81,7 @@ pub enum Commands {
         #[arg(long, value_name = "FOLDER", help_heading = "Developer options")]
         packages: Option<String>,
     },
-    /// Remove all TizenForge changes and restore Samsung Home. Needs root.
+    /// Remove the TizenForge packages and restore Samsung Home. Needs root.
     #[command(after_help = "Preview removals first with tizenforge reset --dry-run.")]
     Reset {
         /// TV address. Defaults to the saved address
@@ -111,7 +114,7 @@ pub enum Commands {
     },
     /// Install an Android app, a TV package or a TizenForge tool.
     #[command(
-        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, python3, strace,\nhdmi, usb-ethernet\n\nAndroid apps, Launcher and ssh-user need no root.\nssh-root and Firewall need root."
+        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, system-root,\npython3, strace, hdmi, usb-ethernet\n\nAndroid apps, Launcher and ssh-user need no root.\nssh-root, firewall, system-root, hdmi and usb-ethernet need root."
     )]
     Install {
         #[command(flatten)]
@@ -489,10 +492,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
     let session = |root: Root| open(root, false);
     let rooted = |root: Root| open(root, true);
     match args.command {
-        Commands::Setup { address, dry_run, remove, all, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
+        Commands::Setup { address, dry_run, remove, no_root, all, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
             let address = crate::setup::resolve_host(address)?;
             if remove {
-                return crate::setup::remove(address, all, dry_run, yes);
+                return crate::setup::remove(address, all, dry_run, yes, no_root);
             }
             let mut sources = crate::setup::source::Sources { from_source, folder: packages.map(Into::into), ..Default::default() };
             for flake in &flakes {
@@ -509,6 +512,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 sources,
                 dry_run,
                 on_failure,
+                no_root,
                 ssh_keys: (!ssh_keys.is_empty()).then(|| ssh_keys.into_iter().map(Into::into).collect()),
                 yes,
             };

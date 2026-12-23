@@ -25,6 +25,8 @@ use ui::{ask, count, interactive, yes_no};
 
 pub const ISSUES: &str = "https://github.com/TizenForge/tizenforge/issues";
 const GUIDE: &str = "https://tizenforge.github.io/setup.html";
+const LIMITS: &str = "https://github.com/TizenForge/system#root-helpers";
+const KEYS_NEED_ROOT: &str = "--ssh-key needs root. Without root, open the app SSH (User) on the TV and select `Pair a device`";
 pub const SAMSUNG_HOME: &str = "com.samsung.tv.csfs";
 const COLD_BOOT_KEY: &str = "db/appfw/is_root_cold_boot";
 /// Makes the check of one step fail, to test the failure path. Only for tests.
@@ -58,7 +60,9 @@ pub struct Options {
     pub sources: Sources,
     pub dry_run: bool,
     pub on_failure: OnFailure,
-    /// Public key files for TizenForge SSH. `None` offers the keys in `~/.ssh`.
+    /// Never uses root. Without this, setup stops or asks when the TV gives no root.
+    pub no_root: bool,
+    /// Public key files for TizenForge SSH. `None` copies no key.
     pub ssh_keys: Option<Vec<PathBuf>>,
     pub yes: bool,
 }
@@ -99,14 +103,16 @@ fn package(name: &str) -> &'static Package {
     manifest::find(name).expect("the manifest has the core packages")
 }
 
-/// The steps that change the TV. The steps `info` and `root` run before the questions.
-fn plan(optional: &[String], keys: bool) -> Vec<Step> {
+/// The steps that change the TV. The steps `info` and `root` run before the questions. Without root, the packages that
+/// need it are not in the plan.
+fn plan(optional: &[String], keys: bool, root: bool) -> Vec<Step> {
     let mut steps = Vec::new();
-    for package in manifest().packages.iter().filter(|package| !package.optional) {
+    let packages = || manifest().packages.iter().filter(|package| root || !package.root);
+    for package in packages().filter(|package| !package.optional) {
         steps.push(Step::Package(package));
     }
     steps.push(Step::Home);
-    for package in manifest().packages.iter().filter(|package| package.optional && optional.contains(&package.name)) {
+    for package in packages().filter(|package| package.optional && optional.contains(&package.name)) {
         steps.push(Step::Package(package));
         if package.ssh().is_some() && keys {
             steps.push(Step::Keys(package));
@@ -138,6 +144,8 @@ pub fn resolve_host(argument: Option<String>) -> Result<String> {
 /// The user confirmed the list of the packages, and setup installs them with their services.
 const SETUP_INSTALL: crate::install::Options =
     crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::On, confirm: None };
+/// Without root the TV cannot start the services at boot, and Startup starts them.
+const SETUP_INSTALL_USER: crate::install::Options = crate::install::Options { autostart: crate::install::Autostart::Off, ..SETUP_INSTALL };
 
 /// Adds the public keys to an SSH package. Returns false when the TV has all of them.
 pub(crate) fn copy_keys(host: &dyn Host, package: &Package, files: &[PathBuf]) -> Result<bool> {
@@ -181,6 +189,8 @@ pub(crate) fn pairing(package: &Package) -> String {
 
 struct Run<'a> {
     host: &'a Session,
+    /// False in a setup without root. Then `host` refuses each command that needs root.
+    root: bool,
     address: String,
     options: &'a Options,
     record: Record,
@@ -193,9 +203,25 @@ impl Run<'_> {
         self.record.save(&self.address)
     }
 
+    /// Runs a script that only reads, as root or as the SDK user.
+    fn read(&self, script: &str, timeout: u64) -> Result<String> {
+        read(self.host, self.root, script, timeout)
+    }
+
+    fn query(&self, query: &str) -> Result<String> {
+        self.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(query)), 60)
+    }
+
+    fn wait_running(&self, app: &str, seconds: u64) -> Result<bool> {
+        let script = format!(
+            "for i in $(seq {seconds}); do app_launcher -r {0} | grep -q 'result: running' && {{ echo yes; exit 0; }}; sleep 1; done; echo no",
+            q(app)
+        );
+        Ok(self.read(&script, seconds + 30)?.trim() == "yes")
+    }
+
     fn installed_version(&self, id: &str) -> Result<Option<String>> {
-        let query = format!("select package_version from package_info where package='{id}'");
-        let output = self.host.run(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&query)), 60, true)?;
+        let output = self.query(&format!("select package_version from package_info where package='{id}'"))?;
         Ok(output.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string))
     }
 
@@ -245,7 +271,7 @@ impl Run<'_> {
         }
         println!("  Installing on the TV…");
         let change = Change::Package { id: package.id.clone(), version, previous: installed.clone() };
-        if let Err(error) = crate::install::install(self.host, &path, &SETUP_INSTALL) {
+        if let Err(error) = crate::install::install(self.host, &path, if self.root { &SETUP_INSTALL } else { &SETUP_INSTALL_USER }) {
             // The package can be on the TV even when a later part of the install failed.
             if self.installed_version(&package.id).ok().flatten() != installed {
                 self.record.push(StepRecord {
@@ -275,6 +301,16 @@ impl Run<'_> {
         } else {
             before
         };
+        if !self.root {
+            // Only root can write the choice of Startup, and the user can change it in the TizenForge app.
+            return Ok(changed.then(|| Change::Home {
+                previous,
+                cold_boot,
+                startup: startup.clone(),
+                chosen_previous: None,
+                chosen: launcher.clone(),
+            }));
+        }
         let state = add_choice(self.host, state)?;
         let chosen_previous = state.get("chosen").and_then(Value::as_str).map(str::to_string);
         if chosen_previous.as_deref().is_some_and(|chosen| chosen != launcher) {
@@ -324,11 +360,11 @@ impl Run<'_> {
             "select app_id from package_app_info where package='{}' and app_component='svcapp' and app_onboot='true' and app_autorestart='true'",
             package.id
         );
-        let services = self.host.run(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&query)), 60, true)?;
+        let services = self.query(&query)?;
         let services: Vec<&str> = services.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
         let mut stopped = Vec::new();
         for service in &services {
-            if !wait_running(self.host, service, 20)? {
+            if !self.wait_running(service, 20)? {
                 stopped.push(*service);
             }
         }
@@ -341,7 +377,8 @@ impl Run<'_> {
             1 => text.push_str(", its service runs"),
             number => text.push_str(&format!(", its {number} services run")),
         }
-        if let Some(Login { port, .. }) = package.ssh() {
+        // Without root, the app of the package starts its service at the first use.
+        if let Some(Login { port, .. }) = package.ssh().filter(|_| self.root) {
             port_open(&self.address, port)?;
             text.push_str(&format!(". Port {port} of {} answers", self.address));
         }
@@ -356,6 +393,9 @@ impl Run<'_> {
         if home != startup {
             return Err(Error::message(format!("the Home app is {home}, not {startup}")));
         }
+        if !self.root {
+            return self.check_startup(startup, state.get("chosen").and_then(Value::as_str));
+        }
         if let Some(chosen) = state.get("chosen").and_then(Value::as_str)
             && chosen != launcher
         {
@@ -369,7 +409,7 @@ impl Run<'_> {
         let mut opened = false;
         for _ in 0..2 {
             crate::app::press_keys(self.host, "home", &out)?;
-            if wait_running(self.host, launcher, 20)? {
+            if self.wait_running(launcher, 20)? {
                 opened = true;
                 break;
             }
@@ -379,13 +419,29 @@ impl Run<'_> {
         }
         // The Home key service of System (Root) opens the Launcher without Startup.
         let keys = format!("{}.keys", package("system-root").id);
-        if wait_running(self.host, &keys, 1)? {
+        if self.wait_running(&keys, 1)? {
             return Ok("The Home key opens the Launcher".into());
         }
-        if !wait_running(self.host, startup, 5)? {
+        if !self.wait_running(startup, 5)? {
             return Err(Error::message(format!("{launcher} runs, but {startup} does not")));
         }
         Ok("The Home key opens Startup, and Startup opens the Launcher".into())
+    }
+
+    /// Without root no command can press the Home key, so this opens Startup as the key does.
+    fn check_startup(&self, startup: &str, chosen: Option<&str>) -> Result<String> {
+        let home = chosen.unwrap_or(&package("launcher").id);
+        println!("  Opening Startup to test it. The picture on the TV changes.");
+        let out = self.host.sdb_service(&format!("appcmd:runapp:{startup}"), 60)?;
+        if !out.contains("successfully launched") {
+            return Err(Error::message(format!("the TV did not start {startup}: {}", out.trim())));
+        }
+        for app in [home, &package("system").id] {
+            if !self.wait_running(app, 30)? {
+                return Err(Error::message(format!("Startup did not start {app}")));
+            }
+        }
+        Ok(format!("Startup opens {} and starts the services", package_name(home)))
     }
 
     fn check_keys(&self, package: &Package) -> Result<String> {
@@ -489,6 +545,7 @@ impl Run<'_> {
         let state = home_control(self.host, &["get"])?;
         let home = state.get("home").and_then(Value::as_str).unwrap_or("").to_string();
         if let Some(chosen) = chosen_previous
+            && self.root
             && home == startup
         {
             choose(self.host, &state, chosen)?;
@@ -498,7 +555,9 @@ impl Run<'_> {
         if home != target {
             home_control(self.host, &["set", target])?;
         }
+        // The Home helper sets the usual value, and only root can write another one.
         if target == SAMSUNG_HOME
+            && self.root
             && let Some(value) = cold_boot
         {
             crate::vconf::set(self.host, "int", &[COLD_BOOT_KEY.to_string(), value.to_string()])?;
@@ -513,8 +572,7 @@ impl Run<'_> {
     }
 
     fn app_installed(&self, app: &str) -> Result<bool> {
-        let query = format!("select count(*) from package_app_info where app_id='{}'", app.replace('\'', "''"));
-        Ok(self.host.run(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&query)), 60, true)?.trim() != "0")
+        Ok(self.query(&format!("select count(*) from package_app_info where app_id='{}'", app.replace('\'', "''")))?.trim() != "0")
     }
 
     fn rollback(&mut self) -> Result<()> {
@@ -607,12 +665,16 @@ fn authorized_keys(package: &Package) -> String {
     format!("{APPS_RW}/{}/data/authorized_keys", package.id)
 }
 
-fn wait_running(host: &dyn Host, app: &str, seconds: u64) -> Result<bool> {
-    let script = format!(
-        "for i in $(seq {seconds}); do app_launcher -r {0} | grep -q 'result: running' && {{ echo yes; exit 0; }}; sleep 1; done; echo no",
-        q(app)
-    );
-    Ok(host.run(&script, seconds + 30, false)?.trim() == "yes")
+/// A failed read is an error, so it never looks like a package that is not installed.
+fn read(host: &dyn Host, root: bool, script: &str, timeout: u64) -> Result<String> {
+    if root {
+        return host.run(script, timeout, true);
+    }
+    let result = host.run_sdk_output(script, timeout)?;
+    if result.code != 0 {
+        return Err(Error::message(format!("a read on the TV failed with exit code {}: {}", result.code, result.output.trim())));
+    }
+    Ok(result.output)
 }
 
 fn port_open(host: &str, port: u16) -> Result<()> {
@@ -682,18 +744,21 @@ fn recorded_optional(record: &Record) -> Vec<String> {
 }
 
 fn complete(record: &Record) -> bool {
-    plan(&recorded_optional(record), false)
+    plan(&recorded_optional(record), false, !record.no_root)
         .iter()
         .all(|step| record.last(&step.id()).is_some_and(|entry| matches!(entry.state, State::Done | State::Accepted)))
 }
 
-fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
+fn select_optional(options: &Options, record: &Record, root: bool) -> Result<Vec<String>> {
     let mut selected = recorded_optional(record);
     if let Some(names) = &options.optional {
         for name in names {
             let package = manifest::find(name)?;
             if !package.optional {
                 return Err(Error::message(format!("{name} is not optional; setup always installs it")));
+            }
+            if package.root && !root {
+                return Err(Error::message(format!("{} needs root, so a setup without root cannot install it", package.title)));
             }
             if package.lacks(names) && package.lacks(&selected) {
                 return Err(Error::message(format!("{name} needs {}; add one to --with", package.requires.join(" or "))));
@@ -711,8 +776,11 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
     if !interactive() || options.yes || resumes {
         return Ok(selected);
     }
-    let offered: Vec<&Package> =
-        manifest().packages.iter().filter(|package| package.optional && !package.addon && !selected.contains(&package.name)).collect();
+    let offered: Vec<&Package> = manifest()
+        .packages
+        .iter()
+        .filter(|package| package.optional && !package.addon && (root || !package.root) && !selected.contains(&package.name))
+        .collect();
     if !offered.is_empty() {
         let added = ui::select(&offered, &selected)?;
         selected.extend(added);
@@ -720,7 +788,6 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
     Ok(selected)
 }
 
-/// The public key files to copy. This asks before the first change, so that the steps run without questions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Retry,
@@ -729,19 +796,18 @@ enum Choice {
     Rollback,
 }
 
-/// Asks what to do after a failed step. Without root, no later step can work, so `can_continue` is false.
-fn choose_after_failure(options: &Options, can_continue: bool, has_changes: bool) -> Result<Choice> {
+/// Asks what to do after a failed step. After the step `root`, only the user can choose a setup without root.
+fn choose_after_failure(options: &Options, step: Step, has_changes: bool) -> Result<Choice> {
+    let root = step == Step::Root;
     match options.on_failure {
         OnFailure::Ask if interactive() => {}
-        OnFailure::Continue if can_continue => return Ok(Choice::Continue),
+        OnFailure::Continue if !root => return Ok(Choice::Continue),
         OnFailure::Rollback => return Ok(Choice::Rollback),
         OnFailure::Ask | OnFailure::Continue | OnFailure::Stop => return Ok(Choice::Stop),
     }
     println!("You can:");
     println!("  t  try this step again");
-    if can_continue {
-        println!("  c  continue with the next step");
-    }
+    println!("  c  continue {}", if root { "without root. Setup then installs System and Launcher" } else { "with the next step" });
     println!("  s  stop here, and continue later with `tizenforge setup`");
     if has_changes {
         println!("  r  roll back all changes of setup");
@@ -749,7 +815,7 @@ fn choose_after_failure(options: &Options, can_continue: bool, has_changes: bool
     loop {
         match ask("Your choice, or Enter to stop:")?.to_ascii_lowercase().as_str() {
             "t" => return Ok(Choice::Retry),
-            "c" if can_continue => return Ok(Choice::Continue),
+            "c" => return Ok(Choice::Continue),
             "s" | "" => return Ok(Choice::Stop),
             "r" if has_changes => return Ok(Choice::Rollback),
             _ => println!("Type one of the letters in the list."),
@@ -827,9 +893,10 @@ impl Run<'_> {
             println!();
             if step == Step::Root {
                 println!("The guide tells which firmware works: {GUIDE}");
+                println!("To set up the TV without root, use `tizenforge setup --no-root`.");
             }
             let has_changes = !self.record.open_changes().is_empty();
-            match choose_after_failure(self.options, step != Step::Root, has_changes)? {
+            match choose_after_failure(self.options, step, has_changes)? {
                 Choice::Retry => println!("Trying again: {}", step.title()),
                 Choice::Continue => {
                     self.record.steps.last_mut().expect("the step has an entry").state = State::Accepted;
@@ -859,7 +926,7 @@ fn print_report_hint() {
     println!("To report a problem, run `tizenforge report` and attach the file to a new issue at {ISSUES}");
 }
 
-fn next_steps(optional: &[String]) -> Vec<String> {
+fn next_steps(optional: &[String], root: bool) -> Vec<String> {
     let has = |name: &str| optional.iter().any(|selected| selected == name);
     let mut lines = vec!["Press the Home key of the remote to open the Launcher.".to_string()];
     lines.push(if has("atl") {
@@ -868,7 +935,11 @@ fn next_steps(optional: &[String]) -> Vec<String> {
         "Install an Android app:  tizenforge install app.apk (this also installs the Android runtime)".into()
     });
     lines.extend(manifest().packages.iter().filter(|package| package.ssh().is_some() && has(&package.name)).map(pairing));
-    lines.push("Add a tool:              tizenforge setup --with firewall".into());
+    lines.push(if root {
+        "Add a tool:              tizenforge setup --with firewall".into()
+    } else {
+        "Add a tool:              tizenforge setup --no-root --with ssh-user".into()
+    });
     lines.push("Undo the setup:          tizenforge setup --remove".into());
     lines
 }
@@ -877,10 +948,14 @@ fn next_steps(optional: &[String]) -> Vec<String> {
 pub fn setup(address: String, options: &Options) -> Result<i32> {
     if options.dry_run {
         let record = Record::load(&address)?.unwrap_or_default();
-        let steps = plan(&select_optional(options, &record)?, options.ssh_keys.is_some());
+        let steps = plan(&select_optional(options, &record, !options.no_root)?, options.ssh_keys.is_some(), !options.no_root);
         println!("Preview for the TV at {address}. This changes nothing.");
         println!();
-        println!("Setup first checks the TV and gets root access until the next restart. Then it does these steps:");
+        if options.no_root {
+            println!("Setup first checks the TV. It does not use root. Then it does these steps:");
+        } else {
+            println!("Setup first checks the TV and gets root access until the next restart. Then it does these steps:");
+        }
         print_plan(&steps, &record, Some(&options.sources));
         println!();
         println!("To start, run the same command without --dry-run.");
@@ -889,6 +964,9 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
     if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
         return Err(Error::message(format!("the key file {} does not exist", missing.display())));
+    }
+    if options.no_root && options.ssh_keys.is_some() {
+        return Err(Error::message(KEYS_NEED_ROOT));
     }
     let address = connect(address, options)?;
     crate::config::save_host(&address)?;
@@ -900,13 +978,24 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     check::print(&findings);
     check::require(&findings)?;
     println!();
-    println!("Getting root access. A restart of the TV ends it");
+    if options.no_root {
+        println!("Reading the TV. Setup does not use root");
+    } else {
+        println!("Getting root access. A restart of the TV ends it");
+    }
+    let user = Session::new(address.clone());
     let session = Session::with_root(address.clone());
     let record = Record::load(&address)?.unwrap_or_default();
-    let mut run = Run { host: &session, address, options, record, keys: Vec::new() };
-    for step in [Step::Info, Step::Root] {
+    let root = !options.no_root;
+    let mut run = Run { host: if root { &session } else { &user }, root, address, options, record, keys: Vec::new() };
+    let first: &[Step] = if root { &[Step::Info, Step::Root] } else { &[Step::Info] };
+    for step in first.iter().copied() {
         match run.execute(step)? {
             Outcome::Ended => return Ok(1),
+            Outcome::Accepted if step == Step::Root => {
+                run.host = &user;
+                run.root = false;
+            }
             Outcome::Done | Outcome::Accepted => {}
         }
         if step == Step::Info && run.record.info.as_ref().is_some_and(|info| info.firmware != tv::TESTED_FIRMWARE) {
@@ -914,8 +1003,14 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         }
     }
 
-    let optional = select_optional(options, &run.record)?;
-    let steps = plan(&optional, options.ssh_keys.is_some());
+    if !run.root {
+        if options.ssh_keys.is_some() {
+            return Err(Error::message(KEYS_NEED_ROOT));
+        }
+        println!("  Without root, System has these limits: {LIMITS}");
+    }
+    let optional = select_optional(options, &run.record, run.root)?;
+    let steps = plan(&optional, options.ssh_keys.is_some(), run.root);
     if steps.iter().any(|step| matches!(step, Step::Keys(_))) {
         run.keys = options.ssh_keys.clone().unwrap_or_default();
     }
@@ -928,6 +1023,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         return Ok(1);
     }
     run.record.optional = optional;
+    run.record.no_root = !run.root;
     run.save()?;
 
     let started = Instant::now();
@@ -963,7 +1059,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     println!("{} TizenForge is ready. The setup took {}.", ui::success(), ui::duration(started.elapsed()));
     println!();
     println!("Next");
-    for line in next_steps(&run.record.optional) {
+    for line in next_steps(&run.record.optional, run.root) {
         println!("  {line}");
     }
     Ok(0)
@@ -985,10 +1081,11 @@ fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
     }
 }
 
-/// `tizenforge setup --remove`: reverts the changes of setup and sets Samsung Home.
-pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i32> {
-    let session = Session::with_root(address.clone());
+/// `tizenforge setup --remove`: reverts the changes of setup and sets Samsung Home. A setup without root also goes without root.
+pub fn remove(address: String, all: bool, dry_run: bool, yes: bool, no_root: bool) -> Result<i32> {
     let mut record = Record::load(&address)?.unwrap_or_default();
+    let root = !no_root && !record.no_root;
+    let session = if root { Session::with_root(address.clone()) } else { Session::new(address.clone()) };
     // The removal ends with Samsung Home, so it does not go back to another Home app first.
     for entry in &mut record.steps {
         if let Some(Change::Home { previous, cold_boot, .. }) = &mut entry.change
@@ -1033,11 +1130,14 @@ pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i3
             return Ok(1);
         }
     }
-    let options = Options { optional: None, sources: Sources::default(), dry_run: false, on_failure: OnFailure::Stop, ssh_keys: None, yes };
-    let mut run = Run { host: &session, address: address.clone(), options: &options, record, keys: Vec::new() };
+    let options =
+        Options { optional: None, sources: Sources::default(), dry_run: false, on_failure: OnFailure::Stop, no_root, ssh_keys: None, yes };
+    let mut run = Run { host: &session, root, address: address.clone(), options: &options, record, keys: Vec::new() };
     check_link(&address, &session)?;
-    if !session.has_root()? {
-        return Err(Error::message("tizenforge cannot get root on this TV, so it cannot remove the services"));
+    if root && !session.has_root()? {
+        return Err(Error::message(
+            "tizenforge cannot get root on this TV. To remove the packages that need no root:\n  tizenforge setup --remove --no-root",
+        ));
     }
     run.rollback()?;
     // Startup must not stay the Home app when it is gone.
@@ -1045,7 +1145,9 @@ pub fn remove(address: String, all: bool, dry_run: bool, yes: bool) -> Result<i3
     if state.get("home").and_then(Value::as_str) != Some(SAMSUNG_HOME) {
         home_control(&session, &["set", SAMSUNG_HOME])?;
     }
-    release_remotes(&session)?;
+    if root {
+        release_remotes(&session)?;
+    }
     for package in extra {
         run.uninstall(&package.id)?;
     }
@@ -1076,12 +1178,58 @@ mod tests {
 
     #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
-        let ids: Vec<String> = plan(&[], false).iter().map(Step::id).collect();
+        let ids: Vec<String> = plan(&[], false, true).iter().map(Step::id).collect();
         assert_eq!(ids, ["system", "system-root", "launcher", "home"]);
-        let ids: Vec<String> = plan(&["ssh-root".into(), "firewall".into()], true).iter().map(Step::id).collect();
+        let ids: Vec<String> = plan(&["ssh-root".into(), "firewall".into()], true, true).iter().map(Step::id).collect();
         assert_eq!(ids, ["system", "system-root", "launcher", "home", "firewall", "ssh-root", "ssh-root-keys"]);
-        let ids: Vec<String> = plan(&["python3".into(), "ssh-root".into()], false).iter().map(Step::id).collect();
+        let ids: Vec<String> = plan(&["python3".into(), "ssh-root".into()], false, true).iter().map(Step::id).collect();
         assert_eq!(ids[4..], ["ssh-root", "python3"]);
+    }
+
+    #[test]
+    fn a_setup_without_root_has_no_package_that_needs_root() {
+        let all: Vec<String> = manifest().packages.iter().map(|package| package.name.clone()).collect();
+        let ids: Vec<String> = plan(&all, false, false).iter().map(Step::id).collect();
+        assert_eq!(ids[..3], ["system", "launcher", "home"]);
+        assert!(ids.iter().any(|id| id == "ssh-user"));
+        assert!(!ids.iter().any(|id| manifest::find(id).is_ok_and(|package| package.root)), "{ids:?}");
+        let options = |name: &str| Options {
+            optional: Some(vec![name.into()]),
+            sources: Sources::default(),
+            dry_run: true,
+            on_failure: OnFailure::Stop,
+            no_root: true,
+            ssh_keys: None,
+            yes: true,
+        };
+        assert!(select_optional(&options("firewall"), &Record::default(), false).is_err());
+        assert_eq!(select_optional(&options("ssh-user"), &Record::default(), false).unwrap(), ["ssh-user"]);
+    }
+
+    #[test]
+    fn a_setup_without_root_is_complete_without_the_root_helpers() {
+        let mut record = Record { no_root: true, ..Record::default() };
+        for step in plan(&[], false, false) {
+            record.push(done(&step.id()));
+        }
+        assert!(complete(&record));
+        record.no_root = false;
+        assert!(!complete(&record), "a later setup with root adds them");
+    }
+
+    #[test]
+    fn only_the_user_can_continue_without_root() {
+        let options = Options {
+            optional: None,
+            sources: Sources::default(),
+            dry_run: false,
+            on_failure: OnFailure::Continue,
+            no_root: false,
+            ssh_keys: None,
+            yes: true,
+        };
+        assert_eq!(choose_after_failure(&options, Step::Root, false).unwrap(), Choice::Stop);
+        assert_eq!(choose_after_failure(&options, Step::Home, false).unwrap(), Choice::Continue);
     }
 
     #[test]
@@ -1097,16 +1245,17 @@ mod tests {
             sources: Sources::default(),
             dry_run: true,
             on_failure: OnFailure::Stop,
+            no_root: false,
             ssh_keys: None,
             yes: true,
         };
-        assert!(select_optional(&options, &Record::default()).is_err());
+        assert!(select_optional(&options, &Record::default(), true).is_err());
         let options = Options { optional: Some(vec!["ssh-root".into()]), ..options };
-        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["ssh-root"]);
+        assert_eq!(select_optional(&options, &Record::default(), true).unwrap(), ["ssh-root"]);
         let options = Options { optional: Some(vec!["strace".into()]), ..options };
-        assert!(select_optional(&options, &Record::default()).is_err());
+        assert!(select_optional(&options, &Record::default(), true).is_err());
         let options = Options { optional: Some(vec!["ssh-root".into(), "strace".into()]), ..options };
-        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["ssh-root", "strace"]);
+        assert_eq!(select_optional(&options, &Record::default(), true).unwrap(), ["ssh-root", "strace"]);
     }
 
     fn done(step: &str) -> StepRecord {
@@ -1117,7 +1266,7 @@ mod tests {
     fn a_new_selection_keeps_the_recorded_packages() {
         let mut record = Record { optional: vec!["ssh-root".into()], ..Record::default() };
         assert!(recorded_optional(&record).is_empty());
-        for step in plan(&record.optional, false) {
+        for step in plan(&record.optional, false, true) {
             assert!(!complete(&record));
             record.push(done(&step.id()));
         }
@@ -1127,10 +1276,11 @@ mod tests {
             sources: Sources::default(),
             dry_run: true,
             on_failure: OnFailure::Stop,
+            no_root: false,
             ssh_keys: None,
             yes: true,
         };
-        assert_eq!(select_optional(&options, &record).unwrap(), ["ssh-root", "strace"]);
+        assert_eq!(select_optional(&options, &record, true).unwrap(), ["ssh-root", "strace"]);
     }
 
     #[test]
@@ -1145,9 +1295,9 @@ mod tests {
 
     #[test]
     fn the_next_steps_fit_the_selection() {
-        let without = next_steps(&[]).join("\n");
+        let without = next_steps(&[], true).join("\n");
         assert!(without.contains("also installs the Android runtime") && !without.contains("tizenforge ssh"));
-        let with = next_steps(&["atl".into(), "ssh-root".into()]).join("\n");
+        let with = next_steps(&["atl".into(), "ssh-root".into()], true).join("\n");
         assert!(with.contains("install app.apk") && with.contains("tizenforge ssh") && !with.contains("also installs"));
     }
 }

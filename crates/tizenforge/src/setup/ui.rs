@@ -151,7 +151,9 @@ pub fn select(offered: &[&Package], present: &[String]) -> Result<Vec<String>> {
     for package in offered.iter().filter(|package| selected.contains(&package.name)).collect::<Vec<_>>() {
         if package.lacks(&selected) && package.lacks(present) {
             println!("{} needs an SSH package, so setup also installs one.", package.title);
-            selected.push(choose_ssh("setup --with")?.into());
+            // A setup without root does not offer SSH (Root).
+            let root = offered.iter().any(|package| package.name == "ssh-root");
+            selected.push(if root { choose_ssh("setup --with")? } else { "ssh-user" }.into());
         }
     }
     Ok(selected)

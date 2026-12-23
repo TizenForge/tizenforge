@@ -22,6 +22,9 @@ pub struct Record {
     /// The optional packages that the user selected.
     #[serde(default)]
     pub optional: Vec<String>,
+    /// The last setup did not use root.
+    #[serde(default)]
+    pub no_root: bool,
     #[serde(default)]
     pub steps: Vec<StepRecord>,
 }

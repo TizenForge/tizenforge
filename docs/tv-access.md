@@ -8,7 +8,7 @@
 
 ## Home app, vconf and power
 
-- `tizenforge home get` prints the current Home app, autostart and cold boot settings. When TizenForge Startup is the Home app, it also prints `chosen`, the app that Startup opens.
+- `tizenforge home get` prints the current Home app. With `--json` or in a pipe, it also prints the autostart and cold boot settings. When TizenForge Startup is the Home app, it also prints `chosen`, the app that Startup opens.
 - `tizenforge home set <app>` makes an installed app the Home app. When Startup is the Home app, it changes `chosen`. `tizenforge home set --tv <app>` replaces Startup.
 - `tizenforge vconf --root get <key>...` prints the type and value of each key.
 - `tizenforge vconf --root set <type> <key> <value>...` writes one or more keys and reads them back. The types are `string`, `int`, `double` and `bool`.
@@ -22,12 +22,12 @@ tizenforge uses the `tizenforge-root-session` daemon for root commands. The daem
 
 TizenForge Root runs a persistent root service and writes a status file with a heartbeat. `tizenforge check` reads this file as the SDK user without root. A current heartbeat passes the root check. A stopped service gives a warning while the boot hook is present. `tizenforge check --root` also tries the temporary root session when the service is not active.
 
-A command uses root only with `--root`. Without this flag, tizenforge does not start or use the root session. The one exception is `install`, which can ask in a terminal. The commands `setup` and `reset` always need root, and they say so. A command marked "SDB" needs only Developer Mode. It uses the restricted SDB shell and the SDK user.
+A command uses root only with `--root`. Without this flag, tizenforge does not start or use the root session. The one exception is `install`, which can ask in a terminal. The command `setup` uses root unless you give `--no-root`, and `reset` always needs root. A command marked "SDB" needs only Developer Mode. It uses the restricted SDB shell and the SDK user.
 
 | Command | Access | Behavior |
 | --- | --- | --- |
 | `install` | SDB | tizenforge installs with `vd_appinstall`. `--root` permits the autostart of services, as [Root and autostart](run.md#root-and-autostart) describes. |
-| `uninstall` | SDB | tizenforge uses `appcmd:appinfo` and `vd_appuninstall`. `vd_appuninstall` does not know the apps that TizenForge System installed, so they need `--root` for `pkgcmd -u`. Firewall needs `--root`, because it can keep WiFi off at the start of the TV. |
+| `uninstall` | SDB | tizenforge uses `appcmd:appinfo` and `vd_appuninstall`. `vd_appuninstall` does not know the apps that the root helpers of TizenForge System installed, so they need `--root` for `pkgcmd -u`. Firewall needs `--root`, because it can keep WiFi off at the start of the TV. |
 | `run` | SDB | tizenforge installs and starts the app. The log, exit code, keys, screenshots and stop need `--root`. |
 | `home get` | SDB | tizenforge runs the helper as the SDK user and reads the choice of Startup. |
 | `home set` | SDB | When Startup is the Home app, a change of the app that it opens needs `--root`. With `--tv`, the app replaces Startup without root. |
@@ -35,7 +35,8 @@ A command uses root only with `--root`. Without this flag, tizenforge does not s
 | `check` | SDB | tizenforge tests the TV and installs nothing. `--root` tests the root service status and the temporary root session too. |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
-| `setup`, `reset` | Root | tizenforge says that it needs root. These commands have no `--root` flag. |
+| `setup` | Root | `setup --no-root` needs only SDB and leaves out the tools that need root. |
+| `reset` | Root | This command has no `--root` flag. |
 | `exec`, `push`, `pull` | Root | tizenforge uses the root session. |
 | `vconf` | Root | tizenforge reads and writes vconf keys through the root session. |
 | `screenshot`, `key`, `log` | Root | tizenforge reads the screen and the logs, and writes the key events, through the root session. |
@@ -53,6 +54,8 @@ tizenforge lock -- sh -c 'tizenforge install app.tpk && tizenforge run --root --
 ```
 
 tizenforge takes the lock, runs the command, and releases the lock when the command ends. The tizenforge commands in the job do not wait for the lock, because the lock belongs to their job. A different process still waits.
+
+Without its root helpers, TizenForge System on the TV also uses the SDB connection, to change the Home app of the TV and to install Android apps. The lock of the PC does not cover this. Do not run a tizenforge command while the TV does such a change.
 
 The lock cannot stay held by mistake:
 

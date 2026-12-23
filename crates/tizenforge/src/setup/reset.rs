@@ -24,6 +24,8 @@ const SYSTEM_ROOT: &str = "/opt/usr/tizenforge";
 fn leftovers(keep: &[String]) -> Vec<String> {
     let mut folders = vec![
         format!("{SDK_TMP}/tizenforge-home-control"),
+        // The Home worker of System without root.
+        format!("{SDK_TMP}/tizenforge-system-home"),
         format!("{SDK_TMP}/.tizenforge-pull*"),
         format!("{SDK_TMP}/.tizenforge-push*"),
         format!("{HARDENING}/tizenforge"),
@@ -169,8 +171,16 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     }
     let remove_wrappers = !wrappers.is_empty() && (apps || (!yes && interactive() && yes_no("Remove the Android apps too?", false)?));
 
-    let options = Options { optional: None, sources: Sources::default(), dry_run: false, on_failure: OnFailure::Stop, ssh_keys: None, yes };
-    let run = Run { host: &session, address: address.clone(), options: &options, record: Record::default(), keys: Vec::new() };
+    let options = Options {
+        optional: None,
+        sources: Sources::default(),
+        dry_run: false,
+        on_failure: OnFailure::Stop,
+        no_root: false,
+        ssh_keys: None,
+        yes,
+    };
+    let run = Run { host: &session, root: true, address: address.clone(), options: &options, record: Record::default(), keys: Vec::new() };
     let mut problems = Vec::new();
 
     println!();

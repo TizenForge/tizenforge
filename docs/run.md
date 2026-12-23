@@ -4,9 +4,9 @@
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh-user` or `firewall`. The names are those of `tizenforge setup --with`. For `ssh`, it asks for `ssh-user` or `ssh-root`, and without a terminal it prints both commands and stops. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge install launcher` installs the Launcher without root. In a terminal, it asks if the Launcher becomes your home screen. In a script, it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
-- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, and each app that TizenForge System installed on the TV, need `--root`.
+- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, and each app that TizenForge System installed on the TV with its root helpers, need `--root`.
   - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly.
-  - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it.
+  - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it, on a TV without root with `--no-root`.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
 
 `log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](cli.md#output-contract) describes.
@@ -101,11 +101,11 @@ tizenforge run --root ../platform/templates/slint --keys down,screenshot,back
 
 ## The result
 
-The JSON object has `app`, `package`, `service`, `web`, `root`, `running`, `ended`, `exit_code`, `error`, `note`, `screenshots`, `log`, `host_log` and `art_log`. `app` is the app ID and `web` is `true` for a web app. `note` is present only when the TV has no root, with a message that tizenforge cannot read the log, take screenshots, send keys or stop the app. `log` has the lines of the app log, `host_log` the lines of `host.log`, and `art_log` the lines of `art.log`. Only an ATL wrapper has `art_log`. tizenforge also writes the logs to `<app ID>.log`, `<app ID>.host.log` and `<app ID>.art.log` in the folder `--out`. [Logs](logs.md) describes the files and `tizenforge log`, which prints them at any time.
+The JSON object has `app`, `package`, `service`, `web`, `root`, `running`, `ended`, `exit_code`, `error`, `note`, `screenshots`, `log`, `host_log` and `art_log`. `app` is the app ID and `web` is `true` for a web app. `note` is present only in a run without `--root`, with a message that tizenforge cannot read the log, take screenshots, send keys or stop the app. `log` has the lines of the app log, `host_log` the lines of `host.log`, and `art_log` the lines of `art.log`. Only an ATL wrapper has `art_log`. tizenforge also writes the logs to `<app ID>.log`, `<app ID>.host.log` and `<app ID>.art.log` in the folder `--out`. [Logs](logs.md) describes the files and `tizenforge log`, which prints them at any time.
 
 - `ended` is `itself`, `terminated`, `killed` or `crashed`. A non-web app that stopped itself or was terminated and has no exit code is `crashed`. After the stop, tizenforge waits up to 10 s until the process of the app is gone, because the app writes its exit code at its end.
 - `exit_code` comes from the last line of the app log (`app: exit code <code>`) or of the host log (`host: the app returned <code>`). It is `null` if the app still runs or if neither log contains this line. A web app has no exit code, so its `exit_code` is always `null`.
-- `error` is the error of a key step or of a screenshot, or `null`. After such an error, tizenforge skips the other steps, but it still does the steps 6 and 7.
+- `error` is the error of a key step or of a screenshot, or `null`. After such an error, tizenforge skips the other steps, but it still stops the app, unless you gave `--keep`, and saves the logs.
 
 tizenforge ends with 0 if `error` is `null` and one of these is true: the app ended with 0, the app still runs with `--keep`, or the TV started the app without root. For a web app, tizenforge ends with 0 if `error` is `null` and `ended` is `itself` or `terminated`. In all other cases, it ends with 1.
 

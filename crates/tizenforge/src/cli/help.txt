@@ -14,8 +14,8 @@ Apps and Home
 
 Setup and support
   check        Test compatibility. Add --root to check root access
-  setup        Set up Launcher and services or undo setup (needs root)
-  reset        Remove all TizenForge changes (needs root)
+  setup        Set up Launcher and services, or undo setup
+  reset        Remove the TizenForge packages (needs root)
   report       Save a diagnostic report for an issue
 
 TV controls

@@ -13,7 +13,7 @@ Turn on [Developer Mode](setup.md#before-you-start) before running the check. Th
 | Not supported | Stop and review the failed checks. |
 | The connection fails | Check both addresses, restart the TV and follow the [connection guide](setup.md#connection-problems). |
 
-For SSH (Root), Firewall or full setup, use `tizenforge check --root`. The check reads the status file of the persistent TizenForge Root service. It also tries to start a temporary root session when the service is not active. The certificate remains untested. If only root fails, the command returns exit code 1. The Android checks passed, so you can still try a compatible app. Skip the features that need root.
+For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`. The check reads the status file of the persistent TizenForge Root service. It also tries to start a temporary root session when the service is not active. The certificate remains untested. If only root fails, the command returns exit code 1. The Android checks passed, so you can still try a compatible app. Skip the features that need root.
 
 ## What we have tested
 

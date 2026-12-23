@@ -170,7 +170,7 @@ pub fn leave(host: &dyn Host, package: &str) -> Result<()> {
     // System holds the remote controls while Startup is the Home app, and only setup and reset give them back.
     if startup_of(&state).is_some() {
         return Err(Error::message(
-            "Startup, an app of TizenForge System, is your Home app. Remove the full setup instead:\n  tizenforge setup --remove\nOr remove everything of TizenForge:\n  tizenforge reset",
+            "Startup, an app of TizenForge System, is your Home app. Remove the full setup instead:\n  tizenforge setup --remove\nWithout root, add --no-root. Or remove everything of TizenForge with root:\n  tizenforge reset",
         ));
     }
     home_control(host, &["set", crate::setup::SAMSUNG_HOME])?;

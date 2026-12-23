@@ -337,6 +337,8 @@ fn report_off(services: &[ManifestApp], state: &BootState) {
                 "tizenforge: {} has no autostart in the TV, but Startup, your Home app, starts it. You can turn it off on the Startup page of the TizenForge app",
                 app.app_id
             );
+        } else if app.startup {
+            eprintln!("tizenforge: {} starts with the TV only when Startup is your Home app", app.app_id);
         } else {
             eprintln!("tizenforge: {} does not start with the TV", app.app_id);
         }
