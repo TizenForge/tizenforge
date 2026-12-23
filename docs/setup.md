@@ -14,7 +14,7 @@ The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmwar
 
 ## Check the connection
 
-Try `tizenforge check` first. It uses SDB without installing an app. If you want full setup, `tizenforge check --root` also tests root access. [Read the result](compatibility.md#read-the-result) before you continue. Neither check tests the certificate.
+This step is optional, because setup checks the TV itself. To see if the TV can run TizenForge before you install something, run `tizenforge check`. It uses SDB and installs nothing. After setup, `tizenforge check --root` also tests root access. [Read the result](compatibility.md#read-the-result). Neither check tests the certificate.
 
 ## Run setup
 

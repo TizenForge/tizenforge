@@ -412,8 +412,27 @@ fn rooted() -> Result<Session> {
 
 /// A session for install. It can start the root setup during the install question.
 fn install_session(root: Root) -> Result<Session> {
-    let host = require_host()?;
+    let host = match require_host() {
+        Ok(host) => host,
+        Err(missing) if !crate::setup::ui::interactive() => return Err(missing),
+        Err(_) => first_host()?,
+    };
     if root.root { Ok(Session::with_root(host)) } else { Ok(Session::new(host)) }
+}
+
+/// Asks for the address of the TV and checks that the TV can run TizenForge. It saves only the address of a TV that passes.
+fn first_host() -> Result<String> {
+    let host = crate::setup::resolve_host(None)?;
+    let session = Session::new(host.clone());
+    crate::setup::check_link(&host, &session)?;
+    eprintln!("Checking the TV. This installs nothing");
+    let mut findings = check::run(&session);
+    findings.retain(|finding| finding.status != check::Status::NotChecked);
+    check::eprint(&findings);
+    check::require(&findings)?;
+    eprintln!();
+    crate::config::save_host(&host)?;
+    Ok(host)
 }
 
 /// The address of the TV. On a PC that has none, this asks for it, checks the connection and saves it.

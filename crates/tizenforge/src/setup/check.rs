@@ -122,6 +122,15 @@ pub fn print(findings: &[Finding]) {
     }
 }
 
+/// Prints the checks to standard error, for a command whose standard output is its result.
+pub fn eprint(findings: &[Finding]) {
+    let terminal = std::io::stderr().is_terminal();
+    let color = super::ui::error_color();
+    for finding in findings {
+        eprintln!("{}", if terminal { finding.marked(color) } else { finding.line() });
+    }
+}
+
 /// The first failed check as an error.
 pub fn require(findings: &[Finding]) -> Result<()> {
     match findings.iter().find(|finding| finding.status == Status::Failed) {

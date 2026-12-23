@@ -39,9 +39,13 @@ pub fn warning() -> String {
     paint(color(), 33, "!")
 }
 
+pub fn error_color() -> bool {
+    color_for(&std::io::stderr())
+}
+
 /// The start of the error line on standard error.
 pub fn error_label() -> String {
-    paint(color_for(&std::io::stderr()), 31, "error:")
+    paint(error_color(), 31, "error:")
 }
 
 pub fn interactive() -> bool {

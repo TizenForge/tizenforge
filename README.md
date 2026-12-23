@@ -4,7 +4,7 @@
 
 Install an Android app from your Linux PC and open it with your Samsung TV remote. You can keep Samsung Home or choose [Launcher](https://github.com/TizenForge/launcher) as your Home app.
 
-[Check your TV](#check-your-tv) · [Install an Android app](#install-an-android-app) · [Choose another tool](#choose-another-tool) · [Compatibility](docs/compatibility.md)
+[Connect your TV](#connect-your-tv) · [Install an Android app](#install-an-android-app) · [Choose another tool](#choose-another-tool) · [Compatibility](docs/compatibility.md)
 
 ![The Library of Launcher shows three rows of apps. Jellyfin is selected. SmartTube, NewPipe, Moonlight and F-Droid are also there.](docs/launcher.webp)
 
@@ -24,10 +24,11 @@ chmod +x tizenforge
 
 The examples run the tool from this folder. Other guides write `tizenforge`, so put the file in a folder on your `PATH`, for example `~/.local/bin`. [Build and test](docs/build.md) shows how to build the tool from source.
 
-## Check your TV
+## Connect your TV
 
-1. [Turn on Developer Mode](docs/setup.md#before-you-start) on the TV. Enter the PC address and restart the TV.
-2. Run the following command on your PC. Enter the **TV address** when asked. The tool saves it on the PC.
+[Turn on Developer Mode](docs/setup.md#before-you-start) on the TV. Enter the PC address and restart the TV. The first install or setup asks for the **TV address**, checks the TV and saves the address on the PC.
+
+To test only if the TV is compatible, run this optional command.
 
 ```sh
 ./tizenforge check
