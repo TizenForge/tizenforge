@@ -12,13 +12,9 @@ concurrency:
 
 jobs:
   nix:
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    steps:
+    steps: &steps
       - name: Free disk space
         # The runner has about 14 GB free. The large builds need more.
         run: |
@@ -49,3 +45,10 @@ jobs:
             case " $SKIP " in *" $name "*) ;; *) set -- "$@" ".#packages.$system.$name" ;; esac
           done
           if [ $# -gt 0 ]; then nix build --no-link "$@"; fi
+
+  nix-arm:
+    # Only x86_64 can build the TV packages. This job gets them from the cache.
+    needs: nix
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps: *steps
