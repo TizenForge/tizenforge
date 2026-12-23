@@ -22,6 +22,7 @@ const SYSTEM_PACKAGE: &str = "io.github.tizenforge.system";
 pub(crate) const STARTUP_APP: &str = "io.github.tizenforge.system.startup";
 /// The package that serves SSH (Root).
 const SSH_ROOT_PACKAGE: &str = "io.github.tizenforge.sshd.root";
+const SSH_ROOT_SERVICE: &str = "io.github.tizenforge.sshd.root.service";
 /// The public key file that SSH (Root) imports.
 pub(crate) const BOOTSTRAP_KEY_ROOT: &str = "tizenforge-bootstrap.pub";
 /// The public key file that SSH (User) imports.
@@ -290,20 +291,31 @@ fn ssh_login_message(host: &str) -> String {
     )
 }
 
+/// Waits for the port of SSH (Root). Startup of System starts the service after the restart, and without System this does it.
+fn wait_ssh_root(host: &Session) -> bool {
+    let open = |seconds| crate::session::wait_port(host.host(), 22, Duration::from_secs(seconds)).is_ok();
+    if open(5) {
+        return true;
+    }
+    if let Err(error) = host.sdb_service(&format!("appcmd:runapp:{SSH_ROOT_SERVICE}"), 60) {
+        eprintln!("  SSH (Root) did not start: {error}");
+    }
+    open(30)
+}
+
 /// Stages the setup key, writes the boot script, and finishes the root-only work.
 ///
 /// The first call stages the public key, writes the boot script, and makes Startup the boot Home app
 /// over SDB. It needs TizenForge Root and SSH (Root) on the TV, which `setup` installs over SDB
-/// before this call. After the TV restarts, Startup autostarts SSH (Root), so the next call logs in
+/// before this call. After the TV restarts, the next call starts SSH (Root) if necessary, logs in
 /// and sets the key file and the autostart flags. The `install` command installs the two packages
 /// here, because it has no earlier install step.
 pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<()> {
     if !host.has_root()? {
         let service_active = root_service_active(host)?;
         let port_open = if service_active {
-            // After the restart Startup autostarts SSH (Root). Wait for the port and confirm the login.
             stage_key(host, ssh_keys, "root", false)?;
-            crate::session::wait_port(host.host(), 22, Duration::from_secs(30)).is_ok()
+            wait_ssh_root(host)
         } else {
             false
         };
@@ -314,6 +326,8 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
                 }
                 if !crate::install::pkgmgr_has(host, SSH_ROOT_PACKAGE)? {
                     ensure_package(host, "ssh-root", sources)?;
+                    // A new installation makes a new host key.
+                    crate::setup::forget_host_key(host.host(), 22);
                 }
                 stage_key(host, ssh_keys, "root", ask_keys)?;
                 write_tv_boot_script(host)?;
@@ -356,10 +370,22 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
     Ok(())
 }
 
-/// Acquires root and returns a session that uses it over SSH.
-pub fn acquire_root_session(host: &str, sources: Option<&Sources>, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<Session> {
+/// Acquires root for `install` and returns a session that uses it over SSH. When the TV must restart, this waits for it.
+pub fn acquire_root_session(host: &str, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<Session> {
     let session = Session::with_root(host);
-    acquire_root(&session, sources, ssh_keys, ask_keys)?;
+    // The steps before and after the restart must use the same keys.
+    let keys = if session.has_root()? { None } else { Some(choose_public_keys(ssh_keys, "root", ask_keys)?) };
+    match acquire_root(&session, None, keys.as_deref(), false) {
+        Err(Error::RestartNeeded(text)) => {
+            eprintln!("  {text}.");
+            crate::setup::wait_root_restart(&session)?;
+            acquire_root(&session, None, keys.as_deref(), false).map_err(|error| match error {
+                Error::RestartNeeded(_) => Error::message("root does not work after the restart. Send us the file of `tizenforge report`"),
+                error => error,
+            })?;
+        }
+        result => result?,
+    }
     Ok(session)
 }
 

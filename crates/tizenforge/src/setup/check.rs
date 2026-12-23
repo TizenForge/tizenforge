@@ -672,9 +672,9 @@ fn root(host: &dyn Host, requested: bool) -> Finding {
 pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
     let findings = run_for(host, package.name == "atl", false, false);
     require(&findings)?;
-    let known = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Passed);
+    let untested = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Warning);
     let root_available = findings.iter().any(|finding| finding.name == ROOT && finding.status == Status::Passed);
-    if package.root && !known && !root_available {
+    if package.root && untested && !root_available {
         eprintln!("tizenforge: {} works only with root, and the project did not test root on this firmware", package.title);
     }
     for finding in findings.iter().filter(|finding| finding.status == Status::Warning) {

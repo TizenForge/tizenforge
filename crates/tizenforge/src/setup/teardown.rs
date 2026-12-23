@@ -383,7 +383,7 @@ fn forget(address: &str) -> Result<()> {
 fn no_access(found: &[&Package]) -> String {
     let names: Vec<&str> = found.iter().map(|package| package.title.as_str()).collect();
     format!(
-        "the teardown needs SSH (Root), which does not log in. Nothing changed.\nOn the TV: {}\nIf you set up root on this TV, restart the TV and check your SSH key. To repair root:\n  tizenforge setup\nWithout root, remove one tool at a time:\n  tizenforge uninstall <tool>",
+        "the teardown needs SSH (Root), which does not log in. Nothing changed.\nOn the TV: {}\nIf you set up root on this TV, restart the TV and check your SSH key. To repair root:\n  tizenforge install ssh-root\nWithout root, remove one tool at a time:\n  tizenforge uninstall <tool>",
         names.join(", ")
     )
 }

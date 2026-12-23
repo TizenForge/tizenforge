@@ -52,7 +52,7 @@ pub struct Root {
 pub enum Commands {
     /// Set up Launcher and services. Uses root by default.
     #[command(
-        after_help = "Preview installation before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --no-root --dry-run"
+        after_help = "Preview installation before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --no-root --dry-run\n\nOnly SSH, without the Launcher:\n\n  tizenforge install ssh"
     )]
     Setup {
         /// TV address to save for later commands
@@ -477,9 +477,8 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     let key_files: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
     let staged = (!key_files.is_empty()).then_some(key_files.as_slice());
     let ask_keys = key_files.is_empty() && options.confirm.is_some();
-    let out = install::install_or_ask(session, &path, options, || {
-        crate::bootstrap::acquire_root_session(session.host(), None, staged, ask_keys)
-    })?;
+    let out =
+        install::install_or_ask(session, &path, options, || crate::bootstrap::acquire_root_session(session.host(), staged, ask_keys))?;
     // Home selection is a separate choice. Report the completed install first.
     if output.human() {
         let version = crate::setup::source::tpk_version(&path).unwrap_or_default();
@@ -491,6 +490,9 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
         eprintln!("The Launcher is installed, but the Home screen did not change: {error}");
     }
     if let Some(login) = package.ssh() {
+        // The install can set up root after `session` opened without it.
+        let rooted = Session::with_root(session.host());
+        let session = if login == manifest::ROOT { &rooted } else { session };
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
         if !keys.is_empty() {
             crate::setup::copy_keys(session, package, &keys)
@@ -504,7 +506,9 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
                 .read(&format!("app_launcher -r {} 2>/dev/null; true", format_args!("{}.service", package.id)))?
                 .contains("result: running")
         };
-        if running {
+        if running && login == manifest::USER && keys.is_empty() {
+            eprintln!("To pair this PC, open SSH (User) on the TV. The app also starts the service. Then run `tizenforge ssh --user`.");
+        } else if running {
             eprintln!("{}", crate::setup::pairing(package));
         } else {
             eprintln!("{} does not run. To start it, now and with the TV:\n  tizenforge install --root {}", package.title, package.name);
@@ -816,7 +820,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                     None => {
                         let ask_keys = options.confirm.is_some();
                         let result = install::install_or_ask(&session, path, &options, || {
-                            crate::bootstrap::acquire_root_session(session.host(), None, None, ask_keys)
+                            crate::bootstrap::acquire_root_session(session.host(), None, ask_keys)
                         })?;
                         output.print(&result, || {
                             let name = install::package_ids(path).map(|(id, _)| output::name(&id)).unwrap_or_else(|_| wgt.clone());

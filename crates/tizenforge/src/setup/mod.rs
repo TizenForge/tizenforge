@@ -1293,6 +1293,7 @@ enum Ended {
 
 /// The exit code when the user must restart the TV and run setup again.
 const EXIT_RESTART: i32 = 3;
+const ROOT_UI: &str = "io.github.tizenforge.root.ui";
 const RESTART_STEPS: &str = "Hold the power button of the remote until the logo shows. Standby is not a restart.";
 /// The time for the user to restart the TV.
 const RESTART_WAIT: Duration = Duration::from_secs(30 * 60);
@@ -1320,38 +1321,66 @@ fn ssh_port(address: &str) -> Port {
 }
 
 /// Waits until the TV goes away and SSH (Root) answers after that.
-fn wait_restart(mut elapsed: impl FnMut() -> Duration, mut sleep: impl FnMut(Duration), mut port: impl FnMut() -> Port) -> Result<()> {
+///
+/// `ready` can end the wait while the port of SSH (Root) is closed. `command` is the command that the user runs again.
+fn wait_restart(
+    command: &str,
+    mut elapsed: impl FnMut() -> Duration,
+    mut sleep: impl FnMut(Duration),
+    mut port: impl FnMut() -> Port,
+    mut ready: impl FnMut() -> bool,
+) -> Result<()> {
     // One missed answer can be a Wi-Fi gap.
     let mut silent = 0;
     while silent < 3 {
         if elapsed() > RESTART_WAIT {
-            return Err(Error::message("the TV did not restart. Restart it, then run `tizenforge setup` again"));
+            return Err(Error::message(format!("the TV did not restart. Restart it, then run `{command}` again")));
         }
         silent = if port() == Port::Silent { silent + 1 } else { 0 };
         sleep(Duration::from_secs(1));
     }
-    println!("  The TV is off. Waiting for its start…");
+    eprintln!("  The TV is off. Waiting for its start…");
     let mut back = None;
     loop {
         match port() {
             Port::Open => return Ok(()),
-            Port::Closed if back.is_none() => {
-                println!("  The TV is on again. Waiting for SSH (Root)…");
-                back = Some(elapsed());
+            Port::Closed => {
+                if back.is_none() {
+                    eprintln!("  The TV is on again. Waiting for root…");
+                    back = Some(elapsed());
+                }
+                if ready() {
+                    return Ok(());
+                }
             }
-            _ => {}
+            Port::Silent => {}
         }
         let now = elapsed();
         if back.is_some_and(|back| now > back + BOOT_WAIT) {
             return Err(Error::message(format!(
-                "SSH (Root) did not start after the restart. If the TV was only in standby, restart it. {RESTART_STEPS} Then run `tizenforge setup` again"
+                "root did not start after the restart. If the TV was only in standby, restart it. {RESTART_STEPS} Then run `{command}` again"
             )));
         }
         if now > RESTART_WAIT {
-            return Err(Error::message("the TV did not start again. Turn it on, then run `tizenforge setup` again"));
+            return Err(Error::message(format!("the TV did not start again. Turn it on, then run `{command}` again")));
         }
         sleep(Duration::from_secs(2));
     }
+}
+
+/// Shows the restart on the TV and waits until root works after it. Only the terminal gets text, because `install` can print JSON.
+pub(crate) fn wait_root_restart(host: &Session) -> Result<()> {
+    if open_app(host, ROOT_UI).is_ok() {
+        eprintln!("  The TV shows TizenForge Root");
+    }
+    eprintln!("Restart the TV now. {RESTART_STEPS}");
+    eprintln!("The installation continues after the restart.");
+    let started = Instant::now();
+    // Without System, nothing starts SSH (Root) at this boot, so the root service is the sign.
+    let ready = || crate::bootstrap::root_service_active(host).unwrap_or(false);
+    wait_restart("the command", || started.elapsed(), std::thread::sleep, || ssh_port(host.host()), ready)?;
+    eprintln!("  The TV restarted");
+    Ok(())
 }
 
 /// Validates the options that `setup` can check before it talks to the TV.
@@ -1383,7 +1412,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
             Ended::Restart(address) => {
                 println!();
                 // TizenForge Root shows the restart on the TV too.
-                show_app(&Session::new(address.clone()), ROOT_ID, "io.github.tizenforge.root.ui");
+                show_app(&Session::new(address.clone()), ROOT_ID, ROOT_UI);
                 println!("Restart the TV now. {RESTART_STEPS}");
                 if !interactive() {
                     println!("Then run the same command again to finish the setup.");
@@ -1391,7 +1420,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
                 }
                 println!("Setup continues after the restart. If you stop it here, run `tizenforge setup` later.");
                 let started = Instant::now();
-                wait_restart(|| started.elapsed(), std::thread::sleep, || ssh_port(&address))?;
+                wait_restart("tizenforge setup", || started.elapsed(), std::thread::sleep, || ssh_port(&address), || false)?;
                 println!("  {} The TV restarted", ui::success());
                 println!();
                 address
@@ -1573,12 +1602,18 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
 /// Opens the app of a package on the TV for the user. Setup does not depend on it.
 fn show_app(host: &dyn Host, package: &str, app: &str) {
     let name = package_name(package);
-    match host.sdb_service(&format!("appcmd:runapp:{app}"), 60) {
-        Ok(output) if output.contains("successfully launched") || output.contains("already running") => {
-            println!("  {} The TV shows {name}", ui::success());
-        }
-        Ok(output) => println!("  ! Open {name} on the TV: {}", output.trim()),
+    match open_app(host, app) {
+        Ok(()) => println!("  {} The TV shows {name}", ui::success()),
         Err(error) => println!("  ! Open {name} on the TV: {error}"),
+    }
+}
+
+fn open_app(host: &dyn Host, app: &str) -> Result<()> {
+    let output = host.sdb_service(&format!("appcmd:runapp:{app}"), 60)?;
+    if output.contains("successfully launched") || output.contains("already running") {
+        Ok(())
+    } else {
+        Err(Error::message(output.trim().to_string()))
     }
 }
 
@@ -1910,17 +1945,33 @@ mod tests {
 
     /// Runs the wait with one port state for each poll. The last state repeats.
     fn restart(ports: &[Port]) -> Result<()> {
+        restart_with(ports, false)
+    }
+
+    fn restart_with(ports: &[Port], ready: bool) -> Result<()> {
         let clock = std::cell::Cell::new(Duration::ZERO);
         let mut polls = ports.iter().copied();
         let mut last = Port::Silent;
         wait_restart(
+            "tizenforge setup",
             || clock.get(),
             |time| clock.set(clock.get() + time),
             || {
                 last = polls.next().unwrap_or(last);
                 last
             },
+            || ready,
         )
+    }
+
+    #[test]
+    fn install_continues_when_root_is_ready_without_ssh() {
+        use Port::{Closed, Silent};
+        assert!(restart_with(&[Closed, Silent, Silent, Silent, Closed], true).is_ok());
+        assert!(
+            restart_with(&[Closed], true).unwrap_err().to_string().contains("did not restart"),
+            "root before the restart does not count"
+        );
     }
 
     #[test]

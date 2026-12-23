@@ -423,7 +423,10 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
         set_service_flags(host, &services)?;
         services.retain(|app| app.on_boot && !state.off.contains(&app.app_id));
     } else {
-        report_off(&services, &state);
+        // The root setup turns on the autostart of SSH (Root) after the restart.
+        if package != "io.github.tizenforge.sshd.root" {
+            report_off(&services, &state);
+        }
         services.clear();
     }
     Ok((last_lines(&out), services))

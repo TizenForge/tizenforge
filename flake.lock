@@ -111,11 +111,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798062479,
-        "narHash": "sha256-/jM+5PmInaXsS6REhw01D2OfBqJ5qTC7jJju3jjmiOM=",
+        "lastModified": 1798066354,
+        "narHash": "sha256-VRboG+apFm3W/2A9/jIf4SapeDTe/qcG2vX0ftaOyy8=",
         "ref": "refs/heads/main",
-        "rev": "474e8de8ccd0194b1e82581a8f040080e9008760",
-        "revCount": 12,
+        "rev": "026429237c17769574d124d742e8e6e9bf4f1f02",
+        "revCount": 13,
         "type": "git",
         "url": "https://github.com/TizenForge/root.git"
       },
