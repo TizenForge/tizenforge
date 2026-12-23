@@ -937,7 +937,12 @@ fn connect(mut address: String, options: &Options) -> Result<String> {
 
 /// True when the TV has an earlier setup, also an interrupted one. A setup that was removed does not count.
 fn has_setup(record: &Record) -> bool {
-    let started = record.steps.iter().any(|entry| !matches!(entry.step.as_str(), "sdb" | "info" | "root" | "root-access"));
+    let started = record.steps.iter().any(|entry| match entry.step.as_str() {
+        "sdb" | "info" | "root-access" => false,
+        // Older records used the ID "root" for the root-access step. A package step has a change.
+        "root" => entry.change.is_some(),
+        _ => true,
+    });
     let removed = record.open_changes().is_empty() && record.steps.iter().any(|entry| entry.state == State::Reverted);
     started && !removed
 }
@@ -956,15 +961,15 @@ fn select_optional(options: &Options, record: &Record, root: bool) -> Result<Vec
     let mut selected = recorded_optional(record);
     if let Some(names) = &options.optional {
         for name in names {
-            let package = manifest::find(name)?;
+            let package = manifest::find(name).map_err(|error| Error::usage(error.to_string()))?;
             if !package.optional {
-                return Err(Error::message(format!("{name} is not optional; setup always installs it")));
+                return Err(Error::usage(format!("{name} is not optional; setup always installs it")));
             }
             if package.root && !root {
-                return Err(Error::message(format!("{} needs root, so a setup without root cannot install it", package.title)));
+                return Err(Error::usage(format!("{} needs root, so a setup without root cannot install it", package.title)));
             }
             if package.lacks(names) && package.lacks(&selected) && !(root && package.requires.iter().any(|req| req == "ssh-root")) {
-                return Err(Error::message(format!("{name} needs {}; add one to --with", package.requires.join(" or "))));
+                return Err(Error::usage(format!("{name} needs {}; add one to --with", package.requires.join(" or "))));
             }
         }
         for name in names {
@@ -1349,8 +1354,22 @@ fn wait_restart(mut elapsed: impl FnMut() -> Duration, mut sleep: impl FnMut(Dur
     }
 }
 
+/// Validates the options that `setup` can check before it talks to the TV.
+fn validate_options(options: &Options) -> Result<()> {
+    if let Some(names) = &options.optional {
+        for name in names {
+            manifest::find(name).map_err(|error| Error::usage(error.to_string()))?;
+        }
+    }
+    if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
+        return Err(Error::usage(format!("the key file {} does not exist", missing.display())));
+    }
+    Ok(())
+}
+
 /// Runs the setup. In a terminal it waits for the restart of the TV and continues. Returns the exit code.
 pub fn setup(address: String, options: &Options) -> Result<i32> {
+    validate_options(options)?;
     let mut address = address;
     let mut continued = false;
     let mut keys = None;
@@ -1399,9 +1418,6 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
         println!("To start, run the same command without --dry-run.");
         println!("Setup saves its progress in {}", record::path(&address).display());
         return Ok(Ended::Code(0));
-    }
-    if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
-        return Err(Error::message(format!("the key file {} does not exist", missing.display())));
     }
     let address = connect(address, options)?;
     crate::config::save_host(&address)?;
@@ -1463,7 +1479,7 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
             Outcome::Done | Outcome::Accepted => {}
         }
         if step == Step::Info && run.record.info.as_ref().is_some_and(|info| tv::firmware_is_newer(&info.build)) {
-            println!("  ! The TV has a firmware build newer than {}, so a step can fail on this TV", tv::TESTED_BUILD_MONTH);
+            println!("  ! The TV has a firmware build newer than {}, so a step can fail on this TV", tv::tested_build_month());
         }
     }
 
@@ -1811,6 +1827,32 @@ mod tests {
         assert_eq!(recorded_optional(&record), ["ssh-root"]);
         record.push(StepRecord { state: State::Reverted, ..done("system") });
         assert!(recorded_optional(&record).is_empty());
+    }
+
+    #[test]
+    fn a_bad_setup_option_is_a_usage_error() {
+        let options = |optional: Option<Vec<String>>, ssh_keys: Option<Vec<PathBuf>>| Options {
+            optional,
+            sources: Sources::default(),
+            dry_run: true,
+            on_failure: OnFailure::Stop,
+            no_root: false,
+            ssh_keys,
+            yes: true,
+        };
+        assert!(matches!(validate_options(&options(Some(vec!["missing".into()]), None)), Err(Error::Usage(_))));
+        assert!(matches!(validate_options(&options(None, Some(vec!["/no/such/key".into()]))), Err(Error::Usage(_))));
+        assert!(validate_options(&options(Some(vec!["ssh-root".into()]), None)).is_ok());
+    }
+
+    #[test]
+    fn the_root_package_counts_as_a_setup_but_the_root_access_step_does_not() {
+        let mut record = Record { optional: vec!["ssh-root".into()], ..Record::default() };
+        record.push(done("root-access"));
+        assert!(recorded_optional(&record).is_empty());
+        let change = Change::Package { id: "io.github.tizenforge.root".into(), version: "0.1.0".into(), previous: None };
+        record.push(StepRecord { change: Some(change), ..done("root") });
+        assert_eq!(recorded_optional(&record), ["ssh-root"]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::manifest::Package;
 use super::probe::{self, ProbeResult, RuntimeState};
-use super::tv::{self, TESTED_BUILD_MONTH};
+use super::tv;
 use crate::error::{Error, Result};
 use crate::paths::{PARSER_DB, ROOT_BOOT_SCRIPT, SDK_TMP};
 use crate::session::{Host, quote as q};
@@ -424,7 +424,7 @@ fn firmware(info: &tv::TvInfo) -> Finding {
     if info.tizen.is_empty() {
         Finding::new("TV", Status::Warning, "the TV does not tell its Tizen version")
     } else if tv::firmware_is_newer(&info.build) {
-        Finding::new("TV", Status::Warning, format!("{text}. The project tested firmware builds up to {TESTED_BUILD_MONTH}"))
+        Finding::new("TV", Status::Warning, format!("{text}. The project tested firmware builds up to {}", tv::tested_build_month()))
     } else {
         Finding::new("TV", Status::Passed, text)
     }

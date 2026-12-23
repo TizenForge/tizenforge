@@ -24,6 +24,7 @@ pub struct Status {
     pub address: String,
     pub tizen: Option<String>,
     pub firmware: Option<String>,
+    pub build: Option<String>,
     pub root: bool,
     pub ssh_user: bool,
     /// Why an installed SSH server refuses the login, for example a changed host key.
@@ -74,6 +75,7 @@ pub fn read(session: &Session) -> Result<Status> {
         setup: setup::state(&address)?,
         tizen: filled(info.tizen),
         firmware: filled(info.firmware),
+        build: filled(info.build),
         root,
         ssh_user,
         ssh_error,
@@ -87,7 +89,7 @@ pub fn read(session: &Session) -> Result<Status> {
 impl Status {
     pub fn summary(&self) -> String {
         let mut tv = self.address.clone();
-        for (name, value) in [("Tizen", &self.tizen), ("firmware", &self.firmware)] {
+        for (name, value) in [("Tizen", &self.tizen), ("firmware", &self.firmware), ("build", &self.build)] {
             if let Some(value) = value {
                 tv.push_str(&format!(", {name} {}", output::line(value)));
             }
@@ -149,6 +151,7 @@ mod tests {
             address: "192.0.2.5".into(),
             tizen: None,
             firmware: None,
+            build: None,
             root: false,
             ssh_user: false,
             ssh_error: None,
@@ -176,6 +179,7 @@ mod tests {
         let launcher = Installed { name: "launcher".into(), id: "io.github.tizenforge.launcher".into(), version: Some("0.2.0".into()) };
         let status = Status {
             tizen: Some("7.0.0".into()),
+            build: Some("2026-11-13".into()),
             root: true,
             home: Some(json!({"home": "io.github.tizenforge.system.startup", "chosen": "io.github.tizenforge.launcher"})),
             installed: vec![launcher],
@@ -184,7 +188,7 @@ mod tests {
         };
         let text = status.summary();
         for part in [
-            "192.0.2.5, Tizen 7.0.0",
+            "192.0.2.5, Tizen 7.0.0, build 2026-11-13",
             "Home button  TizenForge Launcher (via Startup)",
             "  launcher      TizenForge Launcher 0.2.0",
             "tizenforge install atl",

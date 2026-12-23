@@ -144,9 +144,11 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         return;
     }
     match tv::read_info(session) {
-        Ok(info) => {
-            section(text, "TV", &format!("model {}\nTizen {}\nfirmware {}\nboard {}", info.model, info.tizen, info.firmware, info.board))
-        }
+        Ok(info) => section(
+            text,
+            "TV",
+            &format!("model {}\nTizen {}\nfirmware {}\nbuild {}\nboard {}", info.model, info.tizen, info.firmware, info.build, info.board),
+        ),
         Err(error) => section(text, "TV", &format!("cannot read it: {error}")),
     }
     let findings = crate::setup::check::run_quick(session);

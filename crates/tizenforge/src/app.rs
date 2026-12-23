@@ -666,7 +666,7 @@ pub fn read_logs(host: &dyn Host, app: &App, since: i64) -> Result<(String, Stri
 
 fn python_error_name(error: &Error) -> &'static str {
     match error {
-        Error::Message(_) | Error::AutostartNeedsRoot { .. } | Error::RestartNeeded(_) => "TVError",
+        Error::Message(_) | Error::Usage(_) | Error::AutostartNeedsRoot { .. } | Error::RestartNeeded(_) => "TVError",
         Error::Link(_) => "LinkError",
         Error::Io(_) => "OSError",
     }

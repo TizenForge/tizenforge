@@ -201,21 +201,8 @@ fn field(text: &str, key: &str) -> Option<String> {
 }
 
 fn date_from_text(text: &str) -> Option<String> {
-    let mut run = String::new();
-    for ch in text.chars().chain(std::iter::once(' ')) {
-        if ch.is_ascii_digit() {
-            run.push(ch);
-        } else {
-            if run.len() >= 8
-                && let Some(date) = date_from_digits(&run[..8])
-            {
-                return Some(date);
-            }
-            run.clear();
-        }
-    }
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-    (digits.len() == 8).then(|| date_from_digits(&digits)).flatten()
+    digits.as_bytes().windows(8).find_map(|window| date_from_digits(std::str::from_utf8(window).ok()?))
 }
 
 fn date_from_digits(digits: &str) -> Option<String> {
@@ -424,6 +411,8 @@ mod tests {
     fn tv_facts_use_safe_file_names() {
         assert_eq!(hex_encode(b"test"), "74657374");
         assert_eq!(date_from_text("2026-11-13"), Some("2026-11-13".into()));
+        assert_eq!(date_from_text("2026-11-13.2"), Some("2026-11-13".into()));
+        assert_eq!(date_from_text("2026-11-13 13:02:00"), Some("2026-11-13".into()));
         assert_eq!(date_from_text("TIZEN-TRUNK2023-RELEASE_20261113.2"), Some("2026-11-13".into()));
         assert_eq!(date_from_text("T-PTMCDEUC-REL-202611131302"), Some("2026-11-13".into()));
         assert_eq!(date_from_text("x"), None);

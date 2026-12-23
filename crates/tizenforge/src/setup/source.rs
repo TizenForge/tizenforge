@@ -54,8 +54,8 @@ impl Sources {
 
 /// Parses `NAME=REF` of `--flake`.
 pub fn parse_flake(value: &str) -> Result<(String, String)> {
-    let (name, reference) = value.split_once('=').ok_or_else(|| Error::message(format!("--flake needs NAME=REF: {value}")))?;
-    super::manifest::find(name)?;
+    let (name, reference) = value.split_once('=').ok_or_else(|| Error::usage(format!("--flake needs NAME=REF: {value}")))?;
+    super::manifest::find(name).map_err(|error| Error::usage(error.to_string()))?;
     let reference = crate::apk::resolve_flake_ref(reference, &std::env::current_dir()?);
     Ok((name.to_string(), reference))
 }
@@ -165,7 +165,7 @@ mod tests {
     fn a_flake_override_names_a_package() {
         let (name, reference) = parse_flake("system=github:example/system").unwrap();
         assert_eq!((name.as_str(), reference.as_str()), ("system", "github:example/system"));
-        assert!(parse_flake("nothing=github:example/x").is_err());
-        assert!(parse_flake("system").is_err());
+        assert!(matches!(parse_flake("nothing=github:example/x"), Err(Error::Usage(_))));
+        assert!(matches!(parse_flake("system"), Err(Error::Usage(_))));
     }
 }

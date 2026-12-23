@@ -526,6 +526,11 @@ fn choose_ssh(argument: String, command: &str) -> Result<String> {
     if argument == "ssh" { Ok(crate::setup::ui::choose_ssh(command)?.into()) } else { Ok(argument) }
 }
 
+/// An error in an option of `setup`, which is not an error in the TV or the setup.
+fn setup_option(error: Error) -> Error {
+    Error::usage(error.to_string())
+}
+
 /// The package ID of an argument, which can also be a name such as `firewall`. A package ID has a dot, and a name has none.
 fn package_id(argument: &str) -> String {
     let name = if argument.contains(['.', '@']) { None } else { named_package(argument) };
@@ -588,17 +593,17 @@ fn confirm() -> Option<crate::install::Confirm> {
 fn dispatch_unlocked(args: Args) -> Result<i32> {
     match args.command {
         Commands::Setup { address, dry_run, no_root, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
-            let address = crate::setup::resolve_host(address)?;
+            let address = crate::setup::resolve_host(address).map_err(setup_option)?;
             let mut sources = crate::setup::source::Sources { from_source, folder: packages.map(Into::into), ..Default::default() };
             for flake in &flakes {
-                let (name, reference) = crate::setup::source::parse_flake(flake)?;
+                let (name, reference) = crate::setup::source::parse_flake(flake).map_err(setup_option)?;
                 sources.flakes.insert(name, reference);
             }
             let optional = with.map(|names| {
                 let names = names.into_iter().filter(|name| !name.is_empty() && name != "none");
                 names.map(|name| choose_ssh(name, "setup --with")).collect::<Result<Vec<_>>>()
             });
-            let optional = optional.transpose()?;
+            let optional = optional.transpose().map_err(setup_option)?;
             let options = crate::setup::Options {
                 optional,
                 sources,
@@ -692,13 +697,11 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             match action.as_str() {
                 "on" => {
                     let result = power::wake(&session, mac.as_deref(), 120)?;
-                    output.print(&result, || {
-                        match (result.woke, result.state_known) {
-                            (true, _) => "The TV is on. Wake-on-LAN worked.",
-                            (false, true) => "The TV was already on. No Wake-on-LAN was sent.",
-                            (false, false) => "The TV answers, so no Wake-on-LAN was sent. If the screen is dark, use the remote.",
-                        }
-                        .into()
+                    output.print(&result, || match (result.woke, result.state_known, result.method) {
+                        (true, _, Some(power::WakeMethod::PowerService)) => "The TV is on. The power service turned it on.".into(),
+                        (true, _, _) => "The TV is on. Wake-on-LAN worked.".into(),
+                        (false, true, _) => "The TV was already on. No Wake-on-LAN was sent.".into(),
+                        (false, false, _) => "The TV answers, so no Wake-on-LAN was sent. If the screen is dark, use the remote.".into(),
                     })?;
                 }
                 "off" => {

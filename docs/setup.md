@@ -194,7 +194,7 @@ tizenforge report
 
 - the tizenforge version and the operating system of the PC;
 - the setup record;
-- the model, the Tizen version and the firmware of the TV;
+- the model, the Tizen version, the firmware version and the build date of the TV;
 - the TizenForge packages and their versions, and the Home app;
 - the results of `tizenforge check`;
 - with `--root`, the last lines of the log files of the TizenForge packages, of the package installer and of the kernel.

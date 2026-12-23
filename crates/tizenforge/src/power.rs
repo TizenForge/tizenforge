@@ -17,6 +17,12 @@ pub struct OffResult {
     pub seconds: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeMethod {
+    WakeOnLan,
+    PowerService,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WakeResult {
     pub woke: bool,
@@ -24,6 +30,9 @@ pub struct WakeResult {
     /// Only root can tell standby from on.
     #[serde(skip)]
     pub state_known: bool,
+    /// How tizenforge turned the TV on, when it did.
+    #[serde(skip)]
+    pub method: Option<WakeMethod>,
 }
 
 fn run_ip(args: &[&str]) -> Result<String> {
@@ -147,17 +156,23 @@ fn parse_mac(mac: &str) -> Result<Vec<u8>> {
 }
 
 const STANDBY_TIMEOUT: u64 = 1200;
-/// Turns the screen on and prints the power state after at most 10 seconds.
+/// Turns the screen on and prints the power state after at most 20 seconds.
 const TURN_ON: &str = "dbus-send --system --print-reply --dest=org.tizen.system.deviced /Org/Tizen/System/DeviceD/Display \
-     org.tizen.system.deviced.display.changestate string:lcdon >/dev/null; \
-     for i in 1 2 3 4 5 6 7 8 9 10; do s=$(vconftool get memory/pm/state); case \"$s\" in *'value = 1 '*) break;; esac; sleep 1; done; echo \"$s\"";
+     org.tizen.system.deviced.display.changestate string:lcdon >/dev/null 2>&1 || exit 1; \
+     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do s=$(vconftool get memory/pm/state); case \"$s\" in *'value = 1 '*) break;; esac; sleep 1; done; echo \"$s\"";
+
+fn power_state(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("memory/pm/state, value = "))
+        .map(|rest| rest.split_whitespace().next().unwrap_or(""))
+}
 
 fn is_on(text: &str) -> bool {
-    text.lines().any(|line| line.starts_with("memory/pm/state, value = 1 "))
+    power_state(text) == Some("1")
 }
 
 fn in_standby(text: &str) -> bool {
-    text.lines().any(|line| line.starts_with("memory/pm/state, value = 4 "))
+    power_state(text) == Some("4")
 }
 
 // In standby the TV can pause during a query and still accept a connection later, so a failed query proves nothing.
@@ -190,16 +205,25 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
         let _ = learn_mac(host);
         // SDB has no service that shows the power state.
         if !session.has_root().unwrap_or(false) {
-            return Ok(WakeResult { woke: false, seconds: 0, state_known: false });
+            return Ok(WakeResult { woke: false, seconds: 0, state_known: false, method: None });
         }
         let query = || session.read("vconftool get memory/pm/state");
         if !needs_wake(query, || session.reachable(5), std::thread::sleep)? {
-            return Ok(WakeResult { woke: false, seconds: 0, state_known: true });
+            return Ok(WakeResult { woke: false, seconds: 0, state_known: true, method: None });
         }
         // The S90C ignores Wake-on-LAN and the power-on key while its network answers in standby, but its power service works.
-        if session.run(TURN_ON, 30, false).is_ok_and(|text| is_on(&text)) {
-            let seconds = start.elapsed().as_secs_f64().round() as u64;
-            return Ok(WakeResult { woke: true, seconds, state_known: true });
+        match session.run(TURN_ON, 40, true) {
+            Ok(text) if is_on(&text) => {
+                let seconds = start.elapsed().as_secs_f64().round() as u64;
+                return Ok(WakeResult { woke: true, seconds, state_known: true, method: Some(WakeMethod::PowerService) });
+            }
+            Ok(text) if !in_standby(&text) => {
+                return Err(Error::message(format!(
+                    "the TV answers on port {SDB_PORT}, but its power state is not 1 after the turn-on command: {}",
+                    tail_chars(text.trim(), 200)
+                )));
+            }
+            Ok(_) | Err(_) => {}
         }
         eprintln!(
             "the TV is in standby and did not turn on over SSH (Root): tizenforge waits until its network stops, then sends Wake-on-LAN"
@@ -230,7 +254,7 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
         }
         if session.reachable(5) {
             let seconds = start.elapsed().as_secs_f64().round() as u64;
-            return Ok(WakeResult { woke: true, seconds, state_known: true });
+            return Ok(WakeResult { woke: true, seconds, state_known: true, method: Some(WakeMethod::WakeOnLan) });
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -397,6 +421,7 @@ mod tests {
     #[test]
     fn only_power_state_1_is_on() {
         assert!(is_on("memory/pm/state, value = 1 (Int32)\n"));
+        assert!(is_on("  memory/pm/state, value = 1\n"));
         assert!(!is_on("memory/pm/state, value = 4 (Int32)\n"));
         assert!(!is_on("memory/pm/state, value = 10 (Int32)\n"));
         assert!(!is_on(""));
@@ -405,6 +430,7 @@ mod tests {
     #[test]
     fn only_power_state_4_is_standby() {
         assert!(in_standby("memory/pm/state, value = 4 (Int32)\n"));
+        assert!(in_standby("memory/pm/state, value = 4\n"));
         assert!(!in_standby("memory/pm/state, value = 1 (Int32)\n"));
         assert!(!in_standby(""));
     }

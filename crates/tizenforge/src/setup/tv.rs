@@ -8,9 +8,12 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 pub const SDB_PORT: u16 = 26101;
-/// The newest firmware build month that the project tests, as `YYYY-MM`.
-pub const TESTED_BUILD_MONTH: &str = "2026-11";
 const TESTED_BUILD: (u32, u32) = (2026, 11);
+
+/// The newest firmware build month that the project tests, as `YYYY-MM`.
+pub fn tested_build_month() -> String {
+    format!("{}-{:02}", TESTED_BUILD.0, TESTED_BUILD.1)
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TvInfo {
@@ -39,22 +42,9 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// Returns the date in a build string as `YYYY-MM-DD`.
-pub fn build_date(text: &str) -> Option<String> {
-    let mut run = String::new();
-    for ch in text.chars().chain(std::iter::once(' ')) {
-        if ch.is_ascii_digit() {
-            run.push(ch);
-        } else {
-            if run.len() >= 8
-                && let Some(date) = date_from_digits(&run[..8])
-            {
-                return Some(date);
-            }
-            run.clear();
-        }
-    }
+fn build_date(text: &str) -> Option<String> {
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-    (digits.len() == 8).then(|| date_from_digits(&digits)).flatten()
+    digits.as_bytes().windows(8).find_map(|window| date_from_digits(std::str::from_utf8(window).ok()?))
 }
 
 fn date_from_digits(digits: &str) -> Option<String> {
@@ -236,9 +226,12 @@ mod tests {
     #[test]
     fn the_build_date_comes_from_the_build_fields() {
         assert_eq!(build_date("2026-11-13"), Some("2026-11-13".into()));
+        assert_eq!(build_date("2026-11-13.2"), Some("2026-11-13".into()));
+        assert_eq!(build_date("2026-11-13 13:02:00"), Some("2026-11-13".into()));
         assert_eq!(build_date("TIZEN-TRUNK2023-PontusM-HOTFIX-RELEASE_20261113.2"), Some("2026-11-13".into()));
         assert_eq!(build_date("T-PTMCDEUC-REL-202611131302"), Some("2026-11-13".into()));
         assert_eq!(build_date("x"), None);
+        assert_eq!(tested_build_month(), "2026-11");
         let text = "[Version]\nModel=T-PTMCDEUC;\nVersion=T-PTMCDEUC-2005.3;\nBuild=TIZEN-TRUNK2023-RELEASE_20261113.2;\nDate=2026-11-13;\n\nNAME=Tizen\nVERSION_ID=7.0.0\n";
         assert_eq!(parse_info(text).build, "2026-11-13");
         assert!(firmware_is_newer("2026-12-01"));

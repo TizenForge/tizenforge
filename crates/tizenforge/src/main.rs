@@ -5,7 +5,7 @@ fn main() {
         Ok(code) => std::process::exit(code),
         Err(error) => {
             eprintln!("{} {error}", tizenforge::setup::ui::error_label());
-            std::process::exit(1);
+            std::process::exit(error.exit_code());
         }
     }
 }

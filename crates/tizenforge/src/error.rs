@@ -6,6 +6,8 @@ use std::fmt;
 pub enum Error {
     /// A command, validation or TV error.
     Message(String),
+    /// An invalid command option.
+    Usage(String),
     /// The SDB link or TV session transport failed.
     Link(String),
     /// An install stops because only root can keep or turn on autostart. The user can answer `question` in a terminal.
@@ -23,17 +25,31 @@ impl Error {
         Error::Message(text.into())
     }
 
+    pub fn usage(text: impl Into<String>) -> Error {
+        Error::Usage(text.into())
+    }
+
     pub fn link(host: &str, cause: impl fmt::Display) -> Error {
         Error::Link(format!("the SDB link to {host} failed: {cause}"))
+    }
+
+    /// The exit code for an error that ends a command.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Error::Usage(_) => 2,
+            _ => 1,
+        }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Message(text) | Error::Link(text) | Error::AutostartNeedsRoot { text, .. } | Error::RestartNeeded(text) => {
-                f.write_str(text)
-            }
+            Error::Message(text)
+            | Error::Usage(text)
+            | Error::Link(text)
+            | Error::AutostartNeedsRoot { text, .. }
+            | Error::RestartNeeded(text) => f.write_str(text),
             Error::Io(error) => write!(f, "{error}"),
         }
     }
@@ -66,4 +82,15 @@ pub fn tail_chars(text: &str, count: usize) -> String {
         chars.drain(..chars.len() - count);
     }
     chars.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn option_errors_exit_with_code_2() {
+        assert_eq!(Error::usage("bad option").exit_code(), 2);
+        assert_eq!(Error::message("setup stopped").exit_code(), 1);
+    }
 }
