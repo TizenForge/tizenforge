@@ -16,6 +16,8 @@ pub const RUNTIME_ROOT: &str = "/opt/usr/apps/io.github.tizenforge.atl/shared/re
 /// The free space that stays after an install, as in TizenForge System.
 const SPACE_RESERVE: u64 = 64 << 20;
 const BUILD_ID: &str = "unsigned/shared/res/build-id";
+/// The runtime version when SDB shows only that the runtime is there.
+const UNKNOWN_VERSION: &str = "unknown";
 /// The package ID of a wrapper is the Android package name. A wrapper has its APK as `shared/res/app/<package ID>.apk`.
 const WRAPPERS_SCRIPT: &str = r#"for d in /opt/usr/apps/*; do p=${d##*/}; [ -f "$d/shared/res/app/$p.apk" ] && echo "$p"; done; true"#;
 
@@ -184,7 +186,7 @@ pub fn build_wrapper(atl: &str, apk: &Path, extra: &[String]) -> Result<PathBuf>
 /// What the TV has for an Android app.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TvState {
-    /// The version of the ATL runtime, or empty without a runtime.
+    /// The version of the ATL runtime, empty without a runtime, or `UNKNOWN_VERSION`.
     pub runtime: String,
     pub build_id: String,
     /// The free space for apps in bytes.
@@ -197,6 +199,8 @@ pub struct TvState {
     pub other: Option<String>,
     /// The file `apk.json` of the installed wrapper.
     pub installed: String,
+    /// The state comes from SDB, which cannot read `apk.json`.
+    pub sdb_only: bool,
 }
 
 fn state_script(package: &str) -> String {
@@ -237,6 +241,24 @@ fn parse_state(text: &str) -> Result<TvState> {
     if complete { Ok(state) } else { Err(Error::message("tizenforge cannot read the installed apps of the TV")) }
 }
 
+/// What SDB shows without root. It can test if a path exists, but it cannot read a file.
+fn sdb_state(host: &dyn Host, package: &str) -> Result<TvState> {
+    let paths = [format!("{RUNTIME_ROOT}/build-id"), wrapper_apk(package)];
+    let found = host.exist_many(&paths)?;
+    let (runtime, wrapper) = (found[0], found[1]);
+    Ok(TvState {
+        runtime: if runtime { UNKNOWN_VERSION.into() } else { String::new() },
+        present: wrapper || crate::install::pkgmgr_has(host, package)?,
+        wrapper,
+        sdb_only: true,
+        ..TvState::default()
+    })
+}
+
+fn read_state(host: &dyn Host, package: &str) -> Result<TvState> {
+    if host.has_root()? { parse_state(&host.read(&state_script(package))?) } else { sdb_state(host, package) }
+}
+
 /// Applies the rules of an install on the TV by TizenForge System.
 fn check_rules(info: &ApkInfo, state: &TvState, size: u64) -> Result<()> {
     let id = &info.package;
@@ -246,7 +268,10 @@ fn check_rules(info: &ApkInfo, state: &TvState, size: u64) -> Result<()> {
     if state.present && !state.wrapper {
         return Err(Error::message(format!("the Tizen app {id} has the name of this Android app")));
     }
-    let installed = if state.present {
+    let installed = if state.present && state.sdb_only {
+        eprintln!("tizenforge: {id} is on the TV. Without root, tizenforge cannot compare its version and signer with this file");
+        None
+    } else if state.present {
         let installed = Installed::from_json(&state.installed).ok_or_else(|| {
             Error::message(format!("the signer of the installed app is not known; run `tizenforge uninstall {id}` first"))
         })?;
@@ -285,6 +310,9 @@ enum RuntimeStep {
 fn runtime_step(tv: &str, pinned: &str) -> RuntimeStep {
     if tv.is_empty() {
         return RuntimeStep::Install;
+    }
+    if tv == UNKNOWN_VERSION {
+        return RuntimeStep::Keep;
     }
     if version_numbers(tv) < version_numbers(pinned) { RuntimeStep::Offer } else { RuntimeStep::Keep }
 }
@@ -330,19 +358,8 @@ pub struct ApkResult {
     pub runtime_installed: bool,
 }
 
-fn require_root(host: &dyn Host) -> Result<()> {
-    if host.has_root()? {
-        return Ok(());
-    }
-    Err(Error::message(format!(
-        "an Android app install reads files and the package database of the TV, so it needs root over SSH (Root):\n  {}",
-        crate::hint::again(&["--root"])
-    )))
-}
-
-/// Makes the wrapper of an APK and its split APKs on this PC, and installs it. This needs root and no Nix.
+/// Makes the wrapper of an APK and its split APKs on this PC, and installs it. This needs no root and no Nix.
 pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, confirm: Option<Confirm>) -> Result<ApkResult> {
-    require_root(host)?;
     let app = crate::apk_build::open(apks)?;
     let info = app.info();
     crate::install::validate_package_id(&info.package)?;
@@ -351,7 +368,7 @@ pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, co
     for apk in apks {
         size += fs::metadata(apk)?.len();
     }
-    let state = parse_state(&host.read(&state_script(&info.package))?)?;
+    let state = read_state(host, &info.package)?;
     check_rules(info, &state, size)?;
     let runtime_installed = ensure_release_runtime(host, &state.runtime, confirm)?;
     let folder = tempfile::tempdir()?;
@@ -379,10 +396,10 @@ pub struct RuntimeState {
     pub installed: bool,
 }
 
-/// Installs the ATL runtime package when the TV has no runtime or another build.
+/// Installs the ATL runtime package when the TV has no runtime or another build. Without root, the build ID on the TV
+/// is not readable, so this always installs it.
 pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>) -> Result<RuntimeState> {
-    require_root(host)?;
-    let tv = host.read(&build_id_script())?;
+    let tv = if host.has_root()? { host.read(&build_id_script())? } else { String::new() };
     let installed = runtime_needs_install(&tv, &runtime.build_id);
     if installed {
         eprintln!("tizenforge: installing the ATL runtime {}", runtime.build_id);
@@ -393,7 +410,6 @@ pub fn ensure_runtime(host: &dyn Host, runtime: &Runtime, sign_dir: Option<&str>
 
 /// Builds the wrapper TPK and the runtime, and installs the runtime if necessary. Returns the wrapper TPK.
 pub fn prepare(host: &dyn Host, apk: &Path, atl: &str, sign_dir: Option<&str>, extra: &[String]) -> Result<(PathBuf, RuntimeState)> {
-    require_root(host)?;
     let cwd = std::env::current_dir()?;
     let atl = resolve_flake_ref(atl, &cwd);
     let wrapper = build_wrapper(&atl, apk, extra)?;
@@ -552,12 +568,66 @@ mod tests {
         assert!(refused(&info(2), &TvState { free: Some(1024), ..TvState::default() }).contains("free space"));
     }
 
+    /// A TV without root. Each command that needs a shell fails.
+    struct SdbHost {
+        paths: Vec<String>,
+        packages: Vec<&'static str>,
+    }
+
+    impl Host for SdbHost {
+        fn run(&self, _script: &str, _timeout: u64, _check: bool) -> Result<String> {
+            panic!("a command ran without root")
+        }
+        fn pull(&self, _remote: &str, _local: &str) -> Result<String> {
+            panic!("a pull ran without root")
+        }
+        fn push(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            panic!("a root push ran without root")
+        }
+        fn push_to_sdk_tmp(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            Ok(())
+        }
+        fn sdb_service(&self, name: &str, _timeout: u64) -> Result<String> {
+            let known = name.strip_prefix("appcmd:appinfo:").is_some_and(|id| self.packages.contains(&id));
+            Ok(format!("\nappcmd_exitcode:{}\n", if known { 0 } else { 255 }))
+        }
+        fn has_root(&self) -> Result<bool> {
+            Ok(false)
+        }
+        fn exists(&self, remote: &str) -> Result<bool> {
+            Ok(self.paths.iter().any(|path| path == remote))
+        }
+        fn reachable(&self, _timeout: u64) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_state_without_root_comes_from_sdb() {
+        let id = "org.example.app";
+        let state = read_state(&SdbHost { paths: vec![], packages: vec![] }, id).unwrap();
+        assert_eq!(state, TvState { sdb_only: true, ..TvState::default() });
+        assert!(check_rules(&info(1), &state, 1).is_ok());
+
+        let paths = vec![format!("{RUNTIME_ROOT}/build-id"), wrapper_apk(id)];
+        let state = read_state(&SdbHost { paths, packages: vec![id] }, id).unwrap();
+        assert_eq!((state.runtime.as_str(), state.present, state.wrapper), (UNKNOWN_VERSION, true, true));
+        assert!(check_rules(&info(1), &state, 1).is_ok());
+        let mut arm64 = info(1);
+        arm64.abis = vec!["arm64-v8a".into()];
+        assert!(check_rules(&arm64, &state, 1).is_err());
+
+        let state = read_state(&SdbHost { paths: vec![], packages: vec![id] }, id).unwrap();
+        assert!(check_rules(&info(1), &state, 1).unwrap_err().to_string().contains("Tizen app"));
+    }
+
     #[test]
     fn only_a_missing_runtime_installs_without_a_question() {
         assert_eq!(runtime_step("", "0.2.0"), RuntimeStep::Install);
         assert_eq!(runtime_step("0.1.9", "0.2.0"), RuntimeStep::Offer);
         assert_eq!(runtime_step("0.2.0", "0.2.0"), RuntimeStep::Keep);
         assert_eq!(runtime_step("0.10.0", "0.2.0"), RuntimeStep::Keep);
+        assert_eq!(runtime_step(UNKNOWN_VERSION, "0.2.0"), RuntimeStep::Keep);
     }
 
     #[test]

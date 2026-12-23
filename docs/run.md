@@ -3,7 +3,7 @@
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
 - `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh-user` or `firewall`. The names are those of `tizenforge setup --with`. For `ssh`, it asks for `ssh-user` or `ssh-root`, and without a terminal it prints both commands and stops. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge install launcher` installs the Launcher without root. A change of the Home app needs `--root`. With `--root` in a terminal, it asks if the Launcher becomes your home screen. Without root it prints the command for this.
-- `tizenforge run <target>` builds, installs and starts an app. Add `--root` for an APK, its log, exit code and screenshots.
+- `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
 - `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, the Launcher, System and each app that TizenForge System installed on the TV with its root helpers need `--root`.
   - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly. This needs root.
   - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it, on a TV without root with `--no-root`.
@@ -11,7 +11,7 @@
 
 `log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](cli.md#output-contract) describes.
 
-These commands use SDB for package installs and starts. Commands that read files or the package database of the TV use SSH (Root): an APK install, a Home change, logs, screenshots and stop. [Root](#root-and-autostart) describes the other root parts.
+These commands use SDB for package installs and starts. Commands that read files or the package database of the TV use SSH (Root): a Home change, logs, screenshots and stop. [Root](#root-and-autostart) describes the other root parts.
 
 ## Android apps
 
@@ -19,12 +19,14 @@ Android apps run on the TV through the Android Translation Layer (ATL). Each APK
 
 A wrapper has its APK as `shared/res/app/<package ID>.apk`, and tizenforge finds the Android apps on the TV by this file. `tizenforge install` prints the package ID, and with `--json` it is in the field `package`.
 
-`tizenforge install --root app.apk` makes the wrapper on the PC and installs it over SDB. It needs SSH (Root) on the TV and needs no Nix or other TizenForge package. Without `--root`, tizenforge stops with an error before it builds the wrapper. For an app with split APKs, give the base APK first and then the splits. tizenforge does these steps:
+`tizenforge install app.apk` makes the wrapper on the PC and installs it over SDB. This needs no root, no Nix and no other TizenForge package. For an app with split APKs, give the base APK first and then the splits. tizenforge does these steps:
 
 1. It verifies the signature of the APK, and reads the installed apps and the free space of the TV.
 2. It applies the same rules as TizenForge System. It refuses an APK without code for 32-bit ARM, an older version than the installed one, and an APK with another signer.
-3. It installs the ATL runtime from the release when the TV has none. When the TV has an older version, it asks. It keeps an equal or newer version, so a build of a developer stays. `tizenforge install atl@<version>` goes back to an older version.
+3. It installs the ATL runtime from the release when the TV has none. When the TV has an older version, it asks. It keeps an equal or newer version, so a build of a developer stays. Without `--root`, it cannot read the version, so it keeps the installed runtime. `tizenforge install atl` updates it. `tizenforge install atl@<version>` goes back to an older version.
 4. It builds and signs the wrapper, and installs it.
+
+Without `--root`, SDB shows only if the app and the runtime are on the TV. tizenforge then does not compare the version and the signer of an installed app, and it does not check the free space. For an update, it prints a message about this.
 
 `tizenforge run` then starts the app. With `--root`, it also reads its logs, which include `art.log`.
 
@@ -34,7 +36,7 @@ A wrapper has its APK as `shared/res/app/<package ID>.apk`, and tizenforge finds
 
 1. It builds the wrapper TPK on the PC. The command is `nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "<atl>").lib.wrapApk { apk = /. + "<absolute path of the APK>"; }'`. The result must have one `.tpk` file. Its package ID is the Android package name.
 2. It builds the ATL runtime with `nix build --no-link --print-out-paths <atl>#default`. The result has the runtime TPK and the file `unsigned/shared/res/build-id`.
-3. It reads `/opt/usr/apps/io.github.tizenforge.atl/shared/res/build-id` on the TV. If the file is missing or has another value, it signs and installs the runtime TPK.
+3. It reads `/opt/usr/apps/io.github.tizenforge.atl/shared/res/build-id` on the TV. If the file is missing or has another value, it signs and installs the runtime TPK. Without `--root`, it cannot read the file and always installs the runtime.
 4. It signs and installs the wrapper TPK like each other TPK. `tizenforge run` then starts the app and reads its logs, which include `art.log`.
 
 `<atl>` is the flake reference of ATL. tizenforge takes it from `--atl`, then from the environment variable `TV_ATL`. The default is `github:tizenforge/android-translation-layer/tizen`. To use your checkout of ATL, set the reference to it, for example `--atl path:../android-translation-layer` or `TV_ATL=path:$HOME/src/android-translation-layer`. tizenforge makes a relative path absolute, because `builtins.getFlake` needs an absolute path. A plain path, for example `../android-translation-layer`, becomes `git+file://` when the folder is a Git checkout, and Nix then uses only the files that Git tracks. tizenforge does not have ATL as a flake input, because ATL uses tizenforge. It gives the reference to `nix build` when it runs. With `tizenforge run`, `--nix-args` also goes to the two ATL builds, for example `--nix-args '--override-input loader ../loader'`.
@@ -43,7 +45,7 @@ A build of the runtime that is equal to the build on the TV gives no install, so
 
 ## Root and autostart
 
-An Android app install uses SSH (Root), because it reads files and the package database of the TV. A new service that starts with the TV needs a separate decision. This applies to named packages such as SSH (Root) and Firewall and to your own `.tpk` and `.wgt` files with a startup service.
+An Android app install uses only SDB. A new service that starts with the TV needs a separate decision. This applies to named packages such as SSH (Root) and Firewall and to your own `.tpk` and `.wgt` files with a startup service.
 
 The TV installer turns off autostart at each install. Only root can turn it back on.
 

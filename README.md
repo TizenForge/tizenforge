@@ -40,10 +40,10 @@ This uses the TV’s developer connection (SDB). It needs no root, installs no a
 Download the APK from its developer. Choose a 32-bit ARM build if offered. Replace `app.apk` with the file path.
 
 ```sh
-./tizenforge install --root app.apk
+./tizenforge install app.apk
 ```
 
-An Android app install needs root on the TV, because tizenforge reads the installed apps and the free space. The first app also installs a shared Android runtime. Save the package ID from the output. Select the app on your TV and press **OK**. Apps that require Google Play Services will not work.
+This needs no root. The first app also installs a shared Android runtime. Save the package ID from the output. Select the app on your TV and press **OK**. Apps that require Google Play Services will not work.
 
 **To remove one app**, use its package ID. This example removes SmartTube Stable.
 

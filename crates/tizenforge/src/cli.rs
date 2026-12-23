@@ -114,7 +114,7 @@ pub enum Commands {
     },
     /// Install an Android app, a TV package or a TizenForge tool.
     #[command(
-        after_help = "Examples:\n  tizenforge install --root app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, system-root,\npython3, strace, hdmi, usb-ethernet\n\nLauncher and ssh-user need no root. Android apps need --root.\nssh-root, firewall, system-root, hdmi and usb-ethernet need root."
+        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, system-root,\npython3, strace, hdmi, usb-ethernet\n\nAndroid apps, Launcher and ssh-user need no root.\nssh-root, firewall, system-root, hdmi and usb-ethernet need root."
     )]
     Install {
         #[command(flatten)]

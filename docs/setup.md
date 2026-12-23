@@ -51,7 +51,7 @@ These are the optional packages:
   - For a script, `--ssh-key FILE` selects a public key file and adds the step `ssh-user-keys` or `ssh-root-keys`. It needs no question.
 - `python3` adds Python 3 with pip to TizenForge SSH. It needs `ssh-user` or `ssh-root`. Every setup installs it for the Home helper.
 - `strace` adds strace to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
-- `atl` is the ATL runtime for Android apps. `tizenforge install --root app.apk` also installs it when necessary.
+- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` also installs it when necessary.
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
