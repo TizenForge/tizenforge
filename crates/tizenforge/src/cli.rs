@@ -474,7 +474,7 @@ fn package_id(argument: &str) -> String {
 }
 
 /// Keeps the TV usable after the uninstall of a package that others need. Returns false when the user cancels.
-fn prepare_uninstall(host: &dyn Host, id: &str, ask: Option<install::Confirm>) -> Result<bool> {
+fn prepare_uninstall(host: &Session, id: &str, ask: Option<install::Confirm>) -> Result<bool> {
     let is = |name: &str| manifest::find(name).is_ok_and(|package| package.id == id);
     if is("atl") {
         let apps = apk::wrappers(host)?;
@@ -493,12 +493,25 @@ fn prepare_uninstall(host: &dyn Host, id: &str, ask: Option<install::Confirm>) -
                 "the uninstall of System needs root to restore the Home app:\n  {}\nTo undo a setup without root:\n  tizenforge setup --remove --no-root",
                 again(&["--root"])
             )));
-        } else {
-            // Tizen selects Samsung Home itself when the Home app is removed.
-            eprintln!("If the Launcher is your Home app, the TV goes back to Samsung Home.");
+        } else if let Err(error) = leave_home_as_user(host.host(), id) {
+            eprintln!(
+                "tizenforge cannot check the Home app: {error}\nIf the Launcher is your Home app, the TV can fail to open a home screen after a restart."
+            );
+            if let Some(ask) = ask {
+                return ask("Remove the Launcher?");
+            }
         }
     }
     Ok(true)
+}
+
+/// The owner can write the boot settings of the Home app over SSH (User).
+fn leave_home_as_user(address: &str, id: &str) -> Result<()> {
+    let user = crate::session::UserSession::new(address);
+    if !user.has_user()? {
+        return Err(Error::message("SSH (User) does not log in. Install it with `tizenforge install ssh-user`"));
+    }
+    crate::home::leave(&user, id)
 }
 
 /// The question of a command, or `None` without a terminal.
