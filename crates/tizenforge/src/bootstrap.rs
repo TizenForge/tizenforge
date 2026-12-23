@@ -103,11 +103,18 @@ pub fn write_boot_script(host: &dyn Host, home: Option<&str>) -> Result<()> {
         }
         Ok(None)
     };
-    // The helper app needs the TV-local SDB connection. An SDB call from this PC during the
-    // sync write can end its streams, so wait before the first check and make only one late check.
+    // The helper app uses the TV-local SDB loopback with the developer IP override. New SDB
+    // connections from this PC are refused during the override and existing streams survive, so
+    // wait before a check and treat a check error as "not ready yet".
     let started = Instant::now();
-    std::thread::sleep(Duration::from_secs(5));
-    match check(host)? {
+    let wait = |seconds: u64| {
+        let deadline = started + Duration::from_secs(seconds);
+        if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            std::thread::sleep(remaining);
+        }
+    };
+    wait(5);
+    match check(host).unwrap_or(None) {
         Some(true) => return Ok(()),
         Some(false) => {
             return Err(Error::message(
@@ -116,11 +123,18 @@ pub fn write_boot_script(host: &dyn Host, home: Option<&str>) -> Result<()> {
         }
         None => {}
     }
-    let deadline = started + Duration::from_secs(20);
-    if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        std::thread::sleep(remaining);
+    wait(20);
+    match check(host).unwrap_or(None) {
+        Some(true) => return Ok(()),
+        Some(false) => {
+            return Err(Error::message(
+                "the TizenForge Root helper failed to write the boot script or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
+            ));
+        }
+        None => {}
     }
-    match check(host)? {
+    wait(60);
+    match check(host).unwrap_or(None) {
         Some(true) => Ok(()),
         Some(false) => Err(Error::message(
             "the TizenForge Root helper failed to write the boot script or to set Startup as the boot Home app. Open TizenForge Root on the TV and check the result",
