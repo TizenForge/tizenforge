@@ -3,13 +3,13 @@ TizenForge {version}  ·  Samsung TVs with Tizen
 {usage-heading} {usage}
 
 Start here
-  tizenforge check              Test your TV without installing anything
-  tizenforge install app.apk    Add an Android app and keep Samsung Home
+  tizenforge install app.apk    Install an Android app
   tizenforge setup              Set up Launcher, services and root
+  tizenforge check              Optional: see if your TV is compatible
 
 Your TV
   status       Show what is installed, your Home app and the root access
-  check        Test if your TV works with TizenForge
+  check        See if your TV is compatible. Installs nothing
   setup        Set up Launcher and services, or add tools later
   teardown     Remove TizenForge and restore Samsung Home
 
