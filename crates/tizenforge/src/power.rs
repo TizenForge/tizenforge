@@ -147,6 +147,14 @@ fn parse_mac(mac: &str) -> Result<Vec<u8>> {
 }
 
 const STANDBY_TIMEOUT: u64 = 1200;
+/// Turns the screen on and prints the power state after at most 10 seconds.
+const TURN_ON: &str = "dbus-send --system --print-reply --dest=org.tizen.system.deviced /Org/Tizen/System/DeviceD/Display \
+     org.tizen.system.deviced.display.changestate string:lcdon >/dev/null; \
+     for i in 1 2 3 4 5 6 7 8 9 10; do s=$(vconftool get memory/pm/state); case \"$s\" in *'value = 1 '*) break;; esac; sleep 1; done; echo \"$s\"";
+
+fn is_on(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("memory/pm/state, value = 1 "))
+}
 
 fn in_standby(text: &str) -> bool {
     text.lines().any(|line| line.starts_with("memory/pm/state, value = 4 "))
@@ -188,8 +196,14 @@ pub fn wake(session: &Session, mac: Option<&str>, timeout: u64) -> Result<WakeRe
         if !needs_wake(query, || session.reachable(5), std::thread::sleep)? {
             return Ok(WakeResult { woke: false, seconds: 0, state_known: true });
         }
-        // The S90C ignores Wake-on-LAN and the power-on key while its network answers in standby.
-        eprintln!("the TV is in standby: tizenforge waits until its network stops, then sends Wake-on-LAN");
+        // The S90C ignores Wake-on-LAN and the power-on key while its network answers in standby, but its power service works.
+        if session.run(TURN_ON, 30, false).is_ok_and(|text| is_on(&text)) {
+            let seconds = start.elapsed().as_secs_f64().round() as u64;
+            return Ok(WakeResult { woke: true, seconds, state_known: true });
+        }
+        eprintln!(
+            "the TV is in standby and did not turn on over SSH (Root): tizenforge waits until its network stops, then sends Wake-on-LAN"
+        );
         if wait_until_off(STANDBY_TIMEOUT, || start.elapsed().as_secs_f64(), std::thread::sleep, || session.reachable(5)).is_none() {
             return Err(Error::message(format!(
                 "the TV is in standby and still answers on port {SDB_PORT} after {STANDBY_TIMEOUT} s. Wake-on-LAN has no effect in this state. Use the remote control."
@@ -378,6 +392,14 @@ mod tests {
         assert_eq!(network_broadcast("192.0.2.10", table).unwrap(), "192.0.2.255");
         assert_eq!(network_broadcast("10.1.2.3", table).unwrap(), "10.255.255.255");
         assert!(network_broadcast("172.16.0.1", table).is_err());
+    }
+
+    #[test]
+    fn only_power_state_1_is_on() {
+        assert!(is_on("memory/pm/state, value = 1 (Int32)\n"));
+        assert!(!is_on("memory/pm/state, value = 4 (Int32)\n"));
+        assert!(!is_on("memory/pm/state, value = 10 (Int32)\n"));
+        assert!(!is_on(""));
     }
 
     #[test]

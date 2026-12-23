@@ -319,7 +319,7 @@ pub enum Commands {
     },
     /// Wake the TV with Wake-on-LAN, or turn it off or restart it.
     #[command(
-        after_help = "on       Send Wake-on-LAN from this PC and wait for the TV. Needs no root\noff      Press the power key, so that the TV goes to standby. Needs root\nreboot   Restart the TV and wait for its Home app. Needs root"
+        after_help = "on       Wake the TV over the network. Works better with root\noff      Press the power key, so that the TV goes to standby. Needs root\nreboot   Restart the TV and wait for its Home app. Needs root"
     )]
     Power {
         #[command(flatten)]

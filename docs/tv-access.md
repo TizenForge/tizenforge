@@ -15,7 +15,7 @@ The TV has two Home settings. The Home button setting selects the app that the H
 - `tizenforge home set --boot <app>` changes only the start setting and needs no root. With `samsung`, the TV opens Samsung Home at its start.
 - `tizenforge vconf get <key>...` prints the type and value of each key.
 - `tizenforge vconf set <type> <key> <value>...` writes one or more keys and reads them back. The types are `string`, `int`, `double` and `bool`.
-- `tizenforge power on` sends a Wake-on-LAN packet from the PC and waits for SDB. It needs no root. It uses `--mac`, then the neighbour table of the PC, then the last MAC address that it saved. If the TV is already on, tizenforge sends no packet. In standby the S90C ignores Wake-on-LAN while its network still answers. tizenforge then waits up to 1200 s until the network stops, and sends the packet after that. The network stopped after about 2 minutes in one measurement and after about 9 minutes in another.
+- `tizenforge power on` sends a Wake-on-LAN packet from the PC and waits for SDB. It needs no root. It uses `--mac`, then the neighbour table of the PC, then the last MAC address that it saved. If the TV is already on, tizenforge sends no packet. In standby the S90C ignores Wake-on-LAN while its network still answers. When SSH (Root) works, tizenforge turns the TV on through its power service, which takes a few seconds. If this fails, it waits up to 1200 s until the network stops, and sends the packet after that. Without root, tizenforge cannot detect this state. Wait until the TV no longer answers, or use the remote. The network stopped after about 2 minutes in one measurement and after about 9 minutes in another.
 - `tizenforge power off` presses the power key of the TV and waits up to 600 s until the TV no longer answers on the SDB port. After the key, the TV stays in standby while its services hold a standby lock. If the TV still answers at the end, tizenforge fails and shows the power state and the lock from the TV log. If the TV does not answer at the start, tizenforge presses no key.
 - `tizenforge power reboot` reboots the TV, waits for the new boot, and checks that the Home app runs.
 
@@ -38,7 +38,7 @@ The table below gives the access that each command uses. Without root, tizenforg
 | `home` | SSH (User) or Root | tizenforge runs the Python 3 helper over SSH. |
 | `home set --boot` | SSH (User) or Root | The helper writes the three vconf keys of the start setting. |
 | `home set` | Root | tizenforge changes the Home app through the Python 3 helper over SSH (Root). It needs the `python3` package of TizenForge SSH. |
-| `power on` | None or Root | tizenforge sends Wake-on-LAN when the TV does not answer. When the TV has root, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers. |
+| `power on` | None or Root | tizenforge sends Wake-on-LAN when the TV does not answer. When the TV has root, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers, and turns the TV on over SSH. |
 | `check` | SDB and Root | Without `--root`, tizenforge installs the probe app over SDB, runs it, removes it and checks the TV facts, libraries and Rust programs. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
