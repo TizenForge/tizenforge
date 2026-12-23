@@ -9,6 +9,7 @@ use rand_core::{OsRng, RngCore};
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tizenforge_root_core::service::{self, ServiceStatus};
 
 /// The space for the ATL runtime, its package file and one app.
 const ANDROID_SPACE: u64 = 600 << 20;
@@ -33,6 +34,10 @@ const LIBRARIES: &[&str] = &[
     "libcapi-appfw-app-manager.so.0",
 ];
 const ROOT: &str = "Root";
+const ROOT_HOOK_PATH: &str = "/opt/etc/parseinfo.sh";
+const ROOT_HOOK_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
+const STATUS_BEGIN: &str = "__TIZENFORGE_ROOT_STATUS_BEGIN__";
+const STATUS_END: &str = "__TIZENFORGE_ROOT_STATUS_END__";
 const GRAPHICS: &[&str] = &["libEGL.so.1", "libGLESv2.so.2", "libwayland-client.so.0", "libtbm.so.1", "libwayland-tbm-client.so.0"];
 /// The class and the byte order, the machine and the float ABI of a 32-bit ARM library with soft-float calls.
 const ARM_SOFT_FLOAT: (&str, &str, &str) = ("7f454c460101", "2800", "00020005");
@@ -353,12 +358,130 @@ fn elf_loader(host: &dyn Host) -> Finding {
     }
 }
 
+/// The state of the persistent root service, read from its status file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RootService {
+    Active(ServiceStatus),
+    Stale(ServiceStatus, u64),
+    Invalid(String),
+    Unavailable(String),
+    Absent,
+}
+
+fn root_status_script() -> String {
+    format!(
+        "echo {STATUS_BEGIN}; cat {} 2>/dev/null; echo {STATUS_END}; if grep -q {marker} {hook} 2>/dev/null; then echo hook=yes; else echo hook=no; fi; echo \"now=$(date +%s)\"",
+        q(service::STATUS_PATH),
+        marker = q(ROOT_HOOK_MARKER),
+        hook = q(ROOT_HOOK_PATH),
+    )
+}
+
+fn parse_root_service(text: &str) -> RootService {
+    let mut inside = false;
+    let mut found = false;
+    let mut body = Vec::new();
+    let mut now = None;
+    let mut hook = None;
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line == STATUS_BEGIN {
+            inside = true;
+            found = true;
+            continue;
+        }
+        if line == STATUS_END {
+            inside = false;
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("now=") {
+            now = value.trim().parse::<u64>().ok();
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("hook=") {
+            hook = Some(value.trim() == "yes");
+            continue;
+        }
+        if inside {
+            body.push(line);
+        }
+    }
+    if !found {
+        return RootService::Invalid("the TV returned no root status".into());
+    }
+    while body.last().is_some_and(|line| line.trim().is_empty()) {
+        body.pop();
+    }
+    if body.is_empty() {
+        return RootService::Absent;
+    }
+    let Some(now) = now else {
+        return RootService::Invalid("the TV did not give its time".into());
+    };
+    let status = match ServiceStatus::parse(&body.join("\n")) {
+        Ok(status) => status,
+        Err(error) => {
+            return if hook == Some(false) { RootService::Absent } else { RootService::Invalid(error.to_string()) };
+        }
+    };
+    if status.uid != 0 {
+        return if hook == Some(false) {
+            RootService::Absent
+        } else {
+            RootService::Invalid(format!("the root status has uid {}", status.uid))
+        };
+    }
+    if status.fresh(now) {
+        RootService::Active(status)
+    } else if hook == Some(false) {
+        RootService::Absent
+    } else {
+        RootService::Stale(status, now.saturating_sub(status.heartbeat))
+    }
+}
+
+fn root_service(host: &dyn Host) -> RootService {
+    match host.read(&root_status_script()) {
+        Ok(text) => parse_root_service(&text),
+        Err(error) => RootService::Unavailable(error.to_string()),
+    }
+}
+
+fn root_service_problem(service: &RootService) -> Option<String> {
+    match service {
+        RootService::Active(_) | RootService::Absent => None,
+        RootService::Stale(_, age) if *age > 0 => Some(format!("the root service has no heartbeat for {age} s")),
+        RootService::Stale(_, _) => Some("the root service has no current heartbeat".into()),
+        RootService::Invalid(error) => Some(error.clone()),
+        RootService::Unavailable(error) => Some(format!("cannot read the root status: {error}")),
+    }
+}
+
 // A check without `--root` must not start a root session.
 fn root(host: &dyn Host, requested: bool) -> Finding {
+    let service = root_service(host);
+    if let RootService::Active(status) = &service {
+        return Finding::new(ROOT, Status::Passed, format!("the root service is active (pid {})", status.pid));
+    }
+    let problem = root_service_problem(&service);
     match host.has_root() {
-        Ok(true) => Finding::new(ROOT, Status::Passed, "works"),
-        Ok(false) if requested => Finding::new(ROOT, Status::Failed, "the root session did not start. The TV can need another root method"),
-        Ok(false) => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
+        Ok(true) => Finding::new(
+            ROOT,
+            Status::Passed,
+            if problem.is_some() { "the root session works, but the root service is not active" } else { "works" },
+        ),
+        Ok(false) if requested => Finding::new(
+            ROOT,
+            Status::Failed,
+            match problem {
+                Some(problem) => format!("{problem}, and the root session did not start. The TV can need another root method"),
+                None => "the root session did not start. The TV can need another root method".into(),
+            },
+        ),
+        Ok(false) => match problem {
+            Some(problem) => Finding::new(ROOT, Status::Warning, problem),
+            None => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
+        },
         Err(error) if requested => Finding::new(ROOT, Status::Failed, error.to_string()),
         Err(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
     }
@@ -369,7 +492,8 @@ pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
     let findings = run_for(host, package.name == "atl", false);
     require(&findings)?;
     let known = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Passed);
-    if package.root && !known && !host.has_root()? {
+    let root_available = findings.iter().any(|finding| finding.name == ROOT && finding.status == Status::Passed);
+    if package.root && !known && !root_available {
         eprintln!("tizenforge: {} works only with root, and the project did not test root on this firmware", package.title);
     }
     for finding in findings.iter().filter(|finding| finding.status == Status::Warning) {
@@ -386,12 +510,30 @@ mod tests {
     struct MockHost {
         home: std::result::Result<&'static str, &'static str>,
         root: std::result::Result<bool, &'static str>,
+        status: String,
+        now: u64,
     }
 
     impl Default for MockHost {
         fn default() -> MockHost {
-            MockHost { home: Ok(r#"{"libraries":18,"symbols":120}"#), root: Ok(false) }
+            MockHost { home: Ok(r#"{"libraries":18,"symbols":120}"#), root: Ok(false), status: String::new(), now: NOW }
         }
+    }
+
+    fn root_status_output(body: &str, now: u64) -> String {
+        let mut text = format!("{STATUS_BEGIN}\n");
+        if !body.is_empty() {
+            text.push_str(body);
+            if !body.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+        text.push_str(&format!("{STATUS_END}\nnow={now}\n"));
+        text
+    }
+
+    fn status_body(uid: u32, pid: u32, started: u64, heartbeat: u64) -> String {
+        ServiceStatus { version: service::STATUS_VERSION, uid, pid, started, heartbeat }.encode()
     }
 
     impl Host for MockHost {
@@ -424,6 +566,9 @@ mod tests {
         }
 
         fn run_sdk_output(&self, command: &str, _timeout: u64) -> Result<SdkOutput> {
+            if command.contains(STATUS_BEGIN) {
+                return Ok(SdkOutput { output: root_status_output(&self.status, self.now), code: 0 });
+            }
             if command.contains("--list-runtimes") {
                 return Ok(SdkOutput { output: "Microsoft.NETCore.App 6.0.9 [/usr/share/dotnet]\n__tizenforge_exit:0\n".into(), code: 0 });
             }
@@ -464,6 +609,63 @@ mod tests {
         let finding = root(&MockHost { root: Err("the TV refuses the session"), ..Default::default() }, false);
         assert_eq!(finding.status, Status::Warning);
         assert_eq!(finding.text, "the TV refuses the session");
+    }
+
+    #[test]
+    fn an_active_root_service_passes_without_a_session() {
+        let host = MockHost {
+            root: Err("the check must not start the session"),
+            status: status_body(0, 4242, NOW - 100, NOW),
+            ..Default::default()
+        };
+        let finding = root(&host, true);
+        assert_eq!(finding.status, Status::Passed, "{finding:?}");
+        assert_eq!(finding.text, "the root service is active (pid 4242)");
+    }
+
+    #[test]
+    fn a_stale_or_invalid_status_warns_or_fails_and_names_the_problem() {
+        let stale = MockHost { status: status_body(0, 4242, NOW - 300, NOW - 60), ..Default::default() };
+        let finding = root(&stale, false);
+        assert_eq!(finding.status, Status::Warning);
+        assert_eq!(finding.text, "the root service has no heartbeat for 60 s");
+        let finding = root(&stale, true);
+        assert_eq!(finding.status, Status::Failed);
+        assert!(
+            finding.text.starts_with("the root service has no heartbeat for 60 s, and the root session did not start"),
+            "{}",
+            finding.text
+        );
+        let wrong_uid = MockHost { status: status_body(5001, 4242, NOW - 10, NOW), ..Default::default() };
+        let finding = root(&wrong_uid, false);
+        assert_eq!(finding.status, Status::Warning);
+        assert_eq!(finding.text, "the root status has uid 5001");
+        let finding = root(&MockHost { root: Ok(true), status: stale.status, ..Default::default() }, false);
+        assert_eq!(finding.status, Status::Passed);
+        assert_eq!(finding.text, "the root session works, but the root service is not active");
+    }
+
+    #[test]
+    fn the_root_status_parser_checks_the_markers_and_the_heartbeat() {
+        assert_eq!(parse_root_service(&root_status_output("", NOW)), RootService::Absent);
+        assert!(matches!(parse_root_service("bad"), RootService::Invalid(_)));
+        let status = status_body(0, 7, NOW - 10, NOW);
+        match parse_root_service(&root_status_output(&status, NOW)) {
+            RootService::Active(parsed) => assert_eq!(parsed.pid, 7),
+            other => panic!("{other:?}"),
+        }
+        match parse_root_service(&root_status_output(&status, NOW + 20)) {
+            RootService::Stale(parsed, age) => {
+                assert_eq!(parsed.pid, 7);
+                assert_eq!(age, 20);
+            }
+            other => panic!("{other:?}"),
+        }
+        let stale_without_hook = root_status_output(&status, NOW + 20).replace("now=", "hook=no\nnow=");
+        assert_eq!(parse_root_service(&stale_without_hook), RootService::Absent);
+        let fresh_without_hook = root_status_output(&status, NOW).replace("now=", "hook=no\nnow=");
+        assert!(matches!(parse_root_service(&fresh_without_hook), RootService::Active(_)));
+        assert!(matches!(parse_root_service(&format!("{STATUS_BEGIN}\n{status}")), RootService::Invalid(_)));
     }
 
     const NOW: u64 = 1_800_000_000;
@@ -603,5 +805,10 @@ mod tests {
         for host in ["/usr/share/dotnet.tizen/netcoreapp/corerun", "/usr/bin/dotnet-inhouse", "/usr/bin/dotnet", "/lib/ld-linux.so.3"] {
             assert!(script.contains(&format!("[ -x {host} ]")), "{host}");
         }
+        let status = root_status_script();
+        assert!(std::process::Command::new("sh").args(["-n", "-c", &status]).status().unwrap().success());
+        assert!(status.contains(service::STATUS_PATH), "{status}");
+        assert!(status.contains(ROOT_HOOK_MARKER), "{status}");
+        assert!(status.contains(ROOT_HOOK_PATH), "{status}");
     }
 }

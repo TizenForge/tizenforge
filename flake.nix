@@ -8,6 +8,15 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     platform.url = "git+https://github.com/TizenForge/platform.git";
+    root = {
+      url = "git+https://github.com/TizenForge/root.git";
+      inputs.loader.follows = "loader";
+      inputs.platform.follows = "platform";
+    };
+    sdb = {
+      url = "git+https://github.com/TizenForge/sdb.git";
+      flake = false;
+    };
   };
 
   outputs =
@@ -16,6 +25,8 @@
       nixpkgs,
       loader,
       platform,
+      root,
+      sdb,
     }:
     let
       systems = [
@@ -27,7 +38,44 @@
         lockFile = ./Cargo.lock;
         outputHashes."tizenforge-apk-wrapper-0.1.0" = "sha256-78EauCz12zhSE+pBTq7UfzKCOurLHB5wm+68zns9O2M=";
       };
-      loaderSource = loader.outPath;
+      # Copy the crates that the lock file uses into a workspace of their own.
+      workspaceSetupFor =
+        pkgs: source: target:
+        ''
+          mkdir -p ../${target}
+          ${pkgs.lib.getExe pkgs.python3} - <<'PYGEN'
+        import json
+        import re
+        import shutil
+        import tomllib
+        from pathlib import Path
+
+        source = Path("${source}")
+        workspace = Path("../${target}")
+        crates = workspace / "crates"
+        crates.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "Cargo.toml", workspace / "Cargo.toml")
+        locked = {package["name"] for package in tomllib.loads(Path("Cargo.lock").read_text())["package"]}
+        members = []
+        for crate in sorted((source / "crates").iterdir()):
+            manifest = crate / "Cargo.toml"
+            if not manifest.is_file():
+                continue
+            if tomllib.loads(manifest.read_text())["package"]["name"] not in locked:
+                continue
+            shutil.copytree(crate, crates / crate.name)
+            members.append(f"crates/{crate.name}")
+        path = workspace / "Cargo.toml"
+        text = path.read_text()
+        text, count = re.subn(r"(?m)^members\s*=\s*\[[^\]]*\]", f"members = {json.dumps(members)}", text, count=1)
+        assert count == 1, "members"
+        text = re.sub(r"(?ms)^\[workspace\.dependencies\]\n.*?(?=^\[)", "", text, count=1)
+        path.write_text(text)
+        PYGEN
+          chmod -R u+w ../${target}
+        '';
+      rootSetupFor = pkgs: workspaceSetupFor pkgs root.outPath "root";
+      sdbSetupFor = pkgs: workspaceSetupFor pkgs sdb.outPath "sdb";
       # Copy the platform crates that the lock file uses into a platform workspace of their own.
       platformSetupFor = pkgs: ''
           mkdir -p ../platform
@@ -62,48 +110,15 @@
         PYGEN
           chmod -R u+w ../platform
       '';
-      # Copy the loader crates that the lock file uses into a loader workspace of their own.
-      loaderSetupFor = pkgs: ''
-          mkdir -p ../loader
-          ${pkgs.lib.getExe pkgs.python3} - <<'PYGEN'
-        import json
-        import re
-        import shutil
-        import tomllib
-        from pathlib import Path
-
-        source = Path("${loaderSource}")
-        loader = Path("../loader")
-        crates = loader / "crates"
-        crates.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / "Cargo.toml", loader / "Cargo.toml")
-        locked = {package["name"] for package in tomllib.loads(Path("Cargo.lock").read_text())["package"]}
-        members = []
-        for crate in sorted((source / "crates").iterdir()):
-            manifest = crate / "Cargo.toml"
-            if not manifest.is_file():
-                continue
-            if tomllib.loads(manifest.read_text())["package"]["name"] not in locked:
-                continue
-            shutil.copytree(crate, crates / crate.name)
-            members.append(f"crates/{crate.name}")
-        path = loader / "Cargo.toml"
-        text = path.read_text()
-        text, count = re.subn(r"(?m)^members\s*=\s*\[[^\]]*\]", f"members = {json.dumps(members)}", text, count=1)
-        assert count == 1, "members"
-        text = re.sub(r"(?ms)^\[workspace\.dependencies\]\n.*?(?=^\[)", "", text, count=1)
-        path.write_text(text)
-        PYGEN
-          chmod -R u+w ../loader
-      '';
       buildFor =
         pkgs:
         let
           system = pkgs.stdenv.hostPlatform.system;
           loaderLib = loader.libs.${system} or loader.lib;
           loaderPackages = loader.packages.${system};
+          rootPackages = root.packages.${system};
           platformSetup = platformSetupFor pkgs;
-          bootSetup = loaderSetupFor pkgs;
+          bootSetup = rootSetupFor pkgs + sdbSetupFor pkgs;
           tizenforge-home-control = pkgs.callPackage ./crates/tizenforge-home-control/package.nix {
             inherit (loaderPackages) rustc-cross;
             inherit (loaderLib) tv toolchain;
@@ -111,10 +126,10 @@
           };
           payload = pkgs.runCommand "tizenforge-payload" { } ''
             mkdir -p $out/res/app
-            cp ${loaderPackages.root-payload}/TizenForge.Loader.dll $out/
-            cp ${loaderPackages.root-payload}/libtfloader.so $out/
-            cp ${loaderPackages.root-payload}/libtizenforge_root_archive.so $out/res/app/
-            cp ${loaderPackages.root-payload}/libtizenforge_root_session.so $out/res/app/
+            cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
+            cp ${rootPackages.root-payload}/libtfloader.so $out/
+            cp ${rootPackages.root-payload}/libtizenforge_root_archive.so $out/res/app/
+            cp ${rootPackages.root-payload}/libtizenforge_root_session.so $out/res/app/
             cp ${tizenforge-home-control}/libtizenforge_home_control.so $out/res/app/
             mkdir -p $out/sign
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/author.p12 $out/sign/
@@ -151,7 +166,7 @@
               cargoLock
               ;
             licenseScript = "${loader}/nix/licenses/third-party.py";
-            rootMetadata = loaderPackages.root-payload.metadata;
+            rootMetadata = rootPackages.root-payload.metadata;
           };
         };
       outputsFor =
@@ -196,7 +211,7 @@
               "--package"
               "tizenforge-home-control"
             ];
-            postPatch = platformSetupFor pkgs + loaderSetupFor pkgs;
+            postPatch = platformSetupFor pkgs + rootSetupFor pkgs + sdbSetupFor pkgs;
             doCheck = true;
             installPhase = "mkdir -p $out";
           };

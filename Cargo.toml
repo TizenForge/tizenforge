@@ -28,8 +28,8 @@ tizenforge-apk-wrapper = { git = "https://github.com/TizenForge/apk-wrapper.git"
 tizenforge-app = { path = "../platform/crates/tizenforge-app" }
 tizenforge-packages = { path = "../platform/crates/tizenforge-packages" }
 tizenforge-system = { path = "../platform/crates/tizenforge-system" }
-tizenforge-root-core = { path = "../loader/crates/tizenforge-root-core" }
-tizenforge-sdb = { path = "../loader/crates/tizenforge-sdb" }
+tizenforge-root-core = { path = "../root/crates/tizenforge-root-core" }
+tizenforge-sdb = { path = "../sdb/crates/tizenforge-sdb" }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

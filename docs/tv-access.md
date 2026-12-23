@@ -20,6 +20,8 @@
 
 tizenforge uses the `tizenforge-root-session` daemon for root commands. The daemon listens on the TV loopback and tizenforge reaches it through SDB `tcp:<port>`. tizenforge saves the session in the cache folder and reuses it while it answers with uid 0. tizenforge does not use the `SAMSUNG-TV-ROOT/1` agent for this.
 
+TizenForge Root runs a persistent root service and writes a status file with a heartbeat. `tizenforge check` reads this file as the SDK user without root. A current heartbeat passes the root check. A stopped service gives a warning while the boot hook is present. `tizenforge check --root` also tries the temporary root session when the service is not active.
+
 A command uses root only with `--root`. Without this flag, tizenforge does not start or use the root session. The one exception is `install`, which can ask in a terminal. The commands `setup` and `reset` always need root, and they say so. A command marked "SDB" needs only Developer Mode. It uses the restricted SDB shell and the SDK user.
 
 | Command | Access | Behavior |
@@ -30,7 +32,7 @@ A command uses root only with `--root`. Without this flag, tizenforge does not s
 | `home get` | SDB | tizenforge runs the helper as the SDK user and reads the choice of Startup. |
 | `home set` | SDB | When Startup is the Home app, a change of the app that it opens needs `--root`. With `--tv`, the app replaces Startup without root. |
 | `power on` | SDB | tizenforge reads `memory/pm/state` as the SDK user. It needs no access when the TV is off. |
-| `check` | SDB | tizenforge tests the TV and installs nothing. `--root` tests the root session too. |
+| `check` | SDB | tizenforge tests the TV and installs nothing. `--root` tests the root service status and the temporary root session too. |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
 | `setup`, `reset` | Root | tizenforge says that it needs root. These commands have no `--root` flag. |
