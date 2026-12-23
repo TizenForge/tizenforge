@@ -56,7 +56,7 @@ pub enum Commands {
         /// With --remove, include pre-existing packages
         #[arg(long, requires = "remove")]
         all: bool,
-        /// Tools with commas: firewall,ssh,python3,strace,atl or none
+        /// Tools with commas: firewall,ssh-root,atl or none
         #[arg(long, value_delimiter = ',', conflicts_with = "remove", value_name = "TOOLS")]
         with: Option<Vec<String>>,
         /// ask, continue, stop or rollback
@@ -111,7 +111,7 @@ pub enum Commands {
     },
     /// Install an Android app, a TV package or a TizenForge tool.
     #[command(
-        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh, firewall, atl, system, python3, strace, hdmi, usb-ethernet\n\nAndroid apps and Launcher need no root. SSH and Firewall need root."
+        after_help = "Examples:\n  tizenforge install app.apk\n  tizenforge install launcher\n  tizenforge install ssh\n\nTools: launcher, ssh-user, ssh-root, firewall, atl, system, python3, strace,\nhdmi, usb-ethernet\n\nAndroid apps, Launcher and ssh-user need no root.\nssh-root and Firewall need root."
     )]
     Install {
         #[command(flatten)]
@@ -270,9 +270,17 @@ pub enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "COMMAND")]
         cmd: Vec<String>,
     },
-    /// Connect to TizenForge SSH on the TV as root.
-    #[command(after_help = "For the first connection, select Add a computer on the TV.")]
+    /// Open a shell on the TV, with root if SSH (Root) runs.
+    #[command(
+        after_help = "Examples:\n  tizenforge ssh\n  tizenforge ssh --user df -h\n\nFor the first connection, select Add a computer on the TV."
+    )]
     Ssh {
+        /// Connect to SSH (User), without root, on port 2222
+        #[arg(long, conflicts_with = "root")]
+        user: bool,
+        /// Connect to SSH (Root) on port 22
+        #[arg(long)]
+        root: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
     },
@@ -362,7 +370,7 @@ fn root_session(host: &str) -> Result<Session> {
     let session = Session::with_root(host);
     if !session.has_root()? {
         return Err(Error::message(
-            "tizenforge cannot get root on this TV, so it changed nothing. Packages that need root, for example SSH and Firewall, do not work here. Android apps need no root",
+            "tizenforge cannot get root on this TV, so it changed nothing. Packages that need root, for example SSH (Root) and Firewall, do not work here. Android apps and SSH (User) need no root",
         ));
     }
     Ok(session)
@@ -383,10 +391,10 @@ fn tv_host() -> Result<String> {
     Ok(host)
 }
 
-/// The TizenForge package with this name, for example `ssh`, or `atl@0.1.0` for one release.
+/// The TizenForge package with this name, for example `firewall`, or `atl@0.1.0` for one release.
 fn named_package(name: &str) -> Option<Package> {
     let (name, version) = name.split_once('@').map_or((name, None), |(name, version)| (name, Some(version)));
-    let mut package = manifest::find(if name == "ssh" { "sshd" } else { name }).ok()?.clone();
+    let mut package = manifest::find(name).ok()?.clone();
     if let Some(version) = version {
         // The version is a part of the download address and of a folder name.
         if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')) {
@@ -416,17 +424,20 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     {
         eprintln!("The Launcher is installed, but the Home screen did not change: {error}");
     }
-    if package.name == "sshd" {
+    if let Some(login) = package.ssh() {
         let keys: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
         if !keys.is_empty() {
-            crate::setup::copy_keys(session, &keys)
-                .map_err(|error| Error::message(format!("TizenForge SSH is installed, but the key was not copied: {error}")))?;
+            crate::setup::copy_keys(session, package, &keys)
+                .map_err(|error| Error::message(format!("{} is installed, but the key was not copied: {error}", package.title)))?;
         }
-        let running = session.read(&format!("app_launcher -r {} 2>/dev/null; true", package.id))?.contains("result: running");
-        if running {
-            eprintln!("{}", crate::setup::PAIRING);
+        let running = session
+            .read(&format!("app_launcher -r {} 2>/dev/null; true", format_args!("{}.service", package.id)))?
+            .contains("result: running");
+        // The app of SSH (User) starts its service without root.
+        if running || login == manifest::USER {
+            eprintln!("{}", crate::setup::pairing(package));
         } else {
-            eprintln!("TizenForge SSH does not run. To start it, now and with the TV:\n  tizenforge install --root ssh");
+            eprintln!("{} does not run. To start it, now and with the TV:\n  tizenforge install --root {}", package.title, package.name);
         }
     }
     if !output.human() {
@@ -440,7 +451,12 @@ fn package_of_argument(folder: &Path, argument: &str) -> Option<Package> {
     if folder.join(argument).is_file() { None } else { named_package(argument) }
 }
 
-/// The package ID of an argument, which can also be a name such as `ssh`. A package ID has a dot, and a name has none.
+/// Asks for one of the two SSH packages when the argument is `ssh`.
+fn choose_ssh(argument: String, command: &str) -> Result<String> {
+    if argument == "ssh" { Ok(crate::setup::ui::choose_ssh(command)?.into()) } else { Ok(argument) }
+}
+
+/// The package ID of an argument, which can also be a name such as `firewall`. A package ID has a dot, and a name has none.
 fn package_id(argument: &str) -> String {
     let name = if argument.contains(['.', '@']) { None } else { named_package(argument) };
     name.map_or_else(|| argument.to_string(), |package| package.id)
@@ -485,8 +501,9 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             let optional = with.map(|names| {
                 let names = names.into_iter().filter(|name| !name.is_empty() && name != "none");
-                names.map(|name| if name == "ssh" { "sshd".into() } else { name }).collect()
+                names.map(|name| choose_ssh(name, "setup --with")).collect::<Result<Vec<_>>>()
             });
+            let optional = optional.transpose()?;
             let options = crate::setup::Options {
                 optional,
                 sources,
@@ -522,7 +539,10 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             crate::report::print_done(&path);
             Ok(0)
         }
-        Commands::Ssh { args } => crate::setup::ssh(&require_host()?, &args),
+        Commands::Ssh { user, root, args } => {
+            let selection = if user { Some(manifest::USER) } else { root.then_some(manifest::ROOT) };
+            crate::setup::ssh(&require_host()?, selection, &args)
+        }
         Commands::Lock { cmd } => {
             let mut command: Vec<String> = cmd;
             if command.first().map(String::as_str) == Some("--") {
@@ -632,6 +652,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Install { output, wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
+            let wgt = if Path::new(&wgt).is_file() { wgt } else { choose_ssh(wgt, "install")? };
+            let with_root = root.root;
             let session = session(root)?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
@@ -646,12 +668,16 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 output.print(&result, || output::android(&result.package, &result.package, "", result.atl.installed))?;
             } else {
                 let named = package_of_argument(Path::new(""), &wgt);
-                if !ssh_keys.is_empty() && named.as_ref().is_none_or(|package| package.name != "sshd") {
-                    return Err(Error::message("--ssh-key needs `tizenforge install ssh`"));
+                if !ssh_keys.is_empty() && named.as_ref().is_none_or(|package| package.ssh().is_none()) {
+                    return Err(Error::message("--ssh-key needs `tizenforge install ssh-user` or `ssh-root`"));
                 }
                 let autostart = match (autostart, no_autostart) {
                     (true, _) => install::Autostart::On,
                     (_, true) => install::Autostart::Off,
+                    // SSH (User) works without autostart, so its install does not ask for root.
+                    _ if !with_root && named.as_ref().is_some_and(|package| package.ssh() == Some(manifest::USER)) => {
+                        install::Autostart::Keep
+                    }
                     _ => install::Autostart::Ask,
                 };
                 let options = install::Options { sign_dir: sign_dir.as_deref(), autostart, confirm: confirm() };
@@ -710,7 +736,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             Ok(0)
         }
         Commands::Uninstall { output, package, root } => {
-            let package = package_id(&package);
+            let package = package_id(&choose_ssh(package, "uninstall")?);
             let session = session(root)?;
             if !prepare_uninstall(&session, &package, confirm())? {
                 eprintln!("Nothing was removed.");
@@ -772,16 +798,30 @@ mod tests {
     }
 
     #[test]
-    fn autostart_needs_root_and_ssh_has_a_short_name() {
+    fn autostart_needs_root_and_a_name_gives_a_package() {
         let parse = |args: &[&str]| Args::try_parse_from([&["tizenforge", "install"], args].concat()).is_ok();
         assert!(parse(&["ssh", "--root", "--autostart"]) && parse(&["ssh", "--no-autostart"]));
         assert!(!parse(&["ssh", "--autostart"]) && !parse(&["ssh", "--root", "--autostart", "--no-autostart"]));
-        assert_eq!(named_package("ssh").unwrap().id, "io.github.tizenforge.sshd");
+        assert_eq!(named_package("ssh-user").unwrap().id, "io.github.tizenforge.sshd.user");
+        assert!(named_package("ssh").is_none());
         assert_eq!(named_package("firewall").unwrap().id, "io.github.tizenforge.firewall");
         assert!(named_package("missing.tpk").is_none());
         let old = named_package("atl@0.1.0").unwrap();
         assert!(old.release_url("TizenForge", &old.asset()).ends_with("/v0.1.0/io.github.tizenforge.atl.tpk"));
         assert!(named_package("atl@").is_none() && named_package("atl@../x").is_none());
+    }
+
+    #[test]
+    fn ssh_selects_the_user_and_passes_the_command() {
+        let parse = |args: &[&str]| match Args::try_parse_from([&["tizenforge", "ssh"], args].concat()).unwrap().command {
+            Commands::Ssh { user, root, args } => (user, root, args.join(" ")),
+            _ => unreachable!(),
+        };
+        assert_eq!(parse(&[]), (false, false, String::new()));
+        assert_eq!(parse(&["--user", "df", "-h"]), (true, false, "df -h".into()));
+        assert_eq!(parse(&["--root", "-v", "ls", "--user"]), (false, true, "-v ls --user".into()));
+        assert_eq!(parse(&["-L", "1:a:1"]), (false, false, "-L 1:a:1".into()));
+        assert!(Args::try_parse_from(["tizenforge", "ssh", "--user", "--root"]).is_err());
     }
 
     #[test]
@@ -795,7 +835,7 @@ mod tests {
 
     #[test]
     fn a_tool_name_gives_its_package_id_and_an_id_stays() {
-        assert_eq!(package_id("ssh"), "io.github.tizenforge.sshd");
+        assert_eq!(package_id("ssh-root"), "io.github.tizenforge.sshd.root");
         assert_eq!(package_id("usb-ethernet"), "io.github.tizenforge.addons.usb-ethernet");
         for same in ["org.smarttube.stable", "smarttube", "atl@0.1.0"] {
             assert_eq!(package_id(same), same);
@@ -819,7 +859,7 @@ mod tests {
     #[test]
     fn ssh_passes_all_arguments() {
         let args = |line: &[&str]| match Args::try_parse_from(line).unwrap().command {
-            Commands::Ssh { args } => args,
+            Commands::Ssh { args, .. } => args,
             _ => panic!("not ssh"),
         };
         assert_eq!(args(&["tizenforge", "ssh", "df", "-h"]), ["df", "-h"]);

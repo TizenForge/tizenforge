@@ -293,10 +293,12 @@ mod tests {
 
     #[test]
     fn system_goes_last() {
-        let packages: Vec<(String, String)> =
-            ["system", "sshd", "atl", "launcher", "firewall"].iter().map(|name| (format!("{PREFIX}{name}"), "0.1.0".to_string())).collect();
+        let packages: Vec<(String, String)> = ["system", "sshd.root", "atl", "launcher", "firewall"]
+            .iter()
+            .map(|name| (format!("{PREFIX}{name}"), "0.1.0".to_string()))
+            .collect();
         let names: Vec<String> = removal_order(&packages).iter().map(|id| id.trim_start_matches(PREFIX).to_string()).collect();
-        assert_eq!(names, ["sshd", "firewall", "atl", "launcher", "system"]);
+        assert_eq!(names, ["sshd.root", "firewall", "atl", "launcher", "system"]);
     }
 
     #[test]

@@ -22,7 +22,7 @@ TV controls
   power        Turn on the TV. Standby and restart need root
   key          Send remote keys (needs root)
   screenshot   Capture the screen (needs root)
-  ssh          Connect to TizenForge SSH on the TV (root shell)
+  ssh          Open a shell on the TV with TizenForge SSH
 
 Developer tools
   log          Read app or system logs (needs root)

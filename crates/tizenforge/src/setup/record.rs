@@ -188,7 +188,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: the tests of this module do not read the environment in other threads.
         unsafe { std::env::set_var("XDG_STATE_HOME", dir.path()) };
-        let mut record = Record { optional: vec!["sshd".into()], ..Record::default() };
+        let mut record = Record { optional: vec!["ssh-root".into()], ..Record::default() };
         record.push(entry(
             "home",
             State::Done,
@@ -203,7 +203,7 @@ mod tests {
         record.save("192.0.2.50").unwrap();
         let loaded = Record::load("192.0.2.50").unwrap().unwrap();
         assert_eq!(loaded.steps, record.steps);
-        assert_eq!(loaded.optional, ["sshd"]);
+        assert_eq!(loaded.optional, ["ssh-root"]);
         assert_eq!(loaded.format, FORMAT);
         assert!(Record::load("192.0.2.51").unwrap().is_none());
     }

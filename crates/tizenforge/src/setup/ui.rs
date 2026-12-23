@@ -57,6 +57,25 @@ pub fn yes_no(question: &str, default: bool) -> Result<bool> {
     }
 }
 
+/// Asks for one of the two SSH packages. Without a terminal, the error has the command for each.
+pub fn choose_ssh(command: &str) -> Result<&'static str> {
+    if !interactive() {
+        return Err(Error::message(format!(
+            "TizenForge has two SSH packages. Choose one:\n  tizenforge {command} ssh-user    without root, on port 2222\n  tizenforge {command} ssh-root    full control of the TV, on port 22"
+        )));
+    }
+    eprintln!("TizenForge has two SSH packages:");
+    eprintln!("  1. SSH (User): without root, on port 2222.");
+    eprintln!("  2. SSH (Root): full control of the TV, on port 22.");
+    loop {
+        match ask("Type 1 or 2:")?.as_str() {
+            "1" => return Ok("ssh-user"),
+            "2" => return Ok("ssh-root"),
+            _ => {}
+        }
+    }
+}
+
 pub fn count(number: u64, noun: &str) -> String {
     if number == 1 { format!("1 {noun}") } else { format!("{number} {noun}s") }
 }
@@ -105,7 +124,7 @@ pub fn parse_selection(answer: &str, offered: &[&Package]) -> std::result::Resul
         let word = word.to_ascii_lowercase();
         let package = match word.parse::<usize>() {
             Ok(number) => number.checked_sub(1).and_then(|index| offered.get(index)),
-            Err(_) => offered.iter().find(|package| package.name == if word == "ssh" { "sshd" } else { &word }),
+            Err(_) => offered.iter().find(|package| package.name == word),
         };
         let package = package.ok_or_else(|| format!("{word} is not in the list. Type numbers from 1 to {}.", offered.len()))?;
         if !selected.contains(&package.name) {
@@ -130,12 +149,9 @@ pub fn select(offered: &[&Package], present: &[String]) -> Result<Vec<String>> {
         }
     };
     for package in offered.iter().filter(|package| selected.contains(&package.name)).collect::<Vec<_>>() {
-        if let Some(required) = &package.requires
-            && !selected.contains(required)
-            && !present.contains(required)
-        {
-            println!("{} needs {}, so setup also installs it.", package.title, super::package(required).title);
-            selected.push(required.clone());
+        if package.lacks(&selected) && package.lacks(present) {
+            println!("{} needs an SSH package, so setup also installs one.", package.title);
+            selected.push(choose_ssh("setup --with")?.into());
         }
     }
     Ok(selected)

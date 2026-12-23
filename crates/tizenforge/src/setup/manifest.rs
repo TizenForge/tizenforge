@@ -15,7 +15,7 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Package {
-    /// The short name for flags, for example `sshd`.
+    /// The short name for flags, for example `ssh-user`.
     pub name: String,
     pub title: String,
     /// The Tizen package ID.
@@ -33,15 +33,29 @@ pub struct Package {
     /// The flake package of the repository, when it is not `default`.
     #[serde(default)]
     pub attr: Option<String>,
-    /// The optional package that this package needs, for example `sshd` for the SSH tools.
+    /// This package needs one of these optional packages, for example an SSH package for the SSH tools.
     #[serde(default)]
-    pub requires: Option<String>,
+    pub requires: Vec<String>,
     /// One line for the question of setup.
     #[serde(default)]
     pub about: String,
 }
 
 impl Package {
+    /// The port and the user of an SSH package.
+    pub fn ssh(&self) -> Option<Login> {
+        match self.name.as_str() {
+            "ssh-user" => Some(USER),
+            "ssh-root" => Some(ROOT),
+            _ => None,
+        }
+    }
+
+    /// True when the package needs another package that is not in `names`.
+    pub fn lacks(&self, names: &[String]) -> bool {
+        !self.requires.is_empty() && !self.requires.iter().any(|name| names.contains(name))
+    }
+
     pub fn tag(&self) -> String {
         format!("v{}", self.version)
     }
@@ -62,6 +76,16 @@ impl Package {
         }
     }
 }
+
+/// How a PC logs in to an SSH package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Login {
+    pub user: &'static str,
+    pub port: u16,
+}
+
+pub const USER: Login = Login { user: "owner", port: 2222 };
+pub const ROOT: Login = Login { user: "root", port: 22 };
 
 pub fn manifest() -> &'static Manifest {
     static PARSED: OnceLock<Manifest> = OnceLock::new();
@@ -104,7 +128,8 @@ mod tests {
         assert_eq!(system.flake("TizenForge"), format!("github:TizenForge/system/v{}", system.version));
         let python = find("python3").unwrap();
         assert_eq!(python.flake("TizenForge"), format!("github:TizenForge/sshd/v{}#python3", python.version));
-        assert_eq!(python.requires.as_deref(), Some("sshd"));
+        assert!(python.lacks(&[]) && !python.lacks(&["ssh-user".into()]) && !python.lacks(&["ssh-root".into()]));
+        assert_eq!((find("ssh-user").unwrap().ssh(), find("ssh-root").unwrap().ssh()), (Some(USER), Some(ROOT)));
         assert!(find("nothing").is_err());
     }
 }

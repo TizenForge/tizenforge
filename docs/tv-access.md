@@ -1,6 +1,7 @@
 # TV access
 
-- `tizenforge ssh [<args>]` runs `ssh root@<TV>` with the arguments, for example `tizenforge ssh df -h`. It needs TizenForge SSH.
+- `tizenforge ssh [<args>]` runs `ssh` with the arguments, for example `tizenforge ssh df -h`. It needs SSH (User) or SSH (Root).
+  - It connects as `root` when port 22 answers, and otherwise as `owner` on port 2222. `--root` or `--user` before the arguments selects one.
 - `tizenforge exec --root <command>` runs one root shell command on the TV and exits with the exit code of the command. Give the commands as a string, because the TV refuses unsigned script files. [What the TV allows](https://github.com/TizenForge/loader/blob/main/docs/uep.md#executable-files) of loader describes the check.
 - `tizenforge push --root <files> <folder>` copies local files to a folder on the TV.
 - `tizenforge pull --root <remote> <local>` copies a file from the TV. It splits a large file in the TV staging folder, so the source folder can be read-only.

@@ -35,18 +35,21 @@ The third part has these steps, in this order:
 
 1. `system`, `launcher`: install TizenForge System and Launcher.
 2. `home`: make Startup the Home app. Startup opens the Launcher.
-3. The optional packages that you select: `firewall`, `sshd`, `python3`, `strace` and `atl`.
+3. The optional packages that you select: `firewall`, `ssh-user`, `ssh-root`, `python3`, `strace` and `atl`.
 
-For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup adds it. `--with firewall,sshd` selects packages without a question, and `--with none` selects no more packages.
+For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup asks which of the two SSH packages it adds. `--with firewall,ssh-root` selects packages without a question, and `--with none` selects no more packages.
 
 To add packages later, run `tizenforge setup` again, or for example `tizenforge setup --with atl`. The packages of the earlier setup stay selected.
 
 These are the optional packages:
 
 - `firewall` is TizenForge Firewall. Only the apps that you allow get network access.
-- `sshd` is TizenForge SSH, an SSH server with SFTP on port 22. Setup copies no key. Open the app SSH on the TV, select `Add a computer`, run `tizenforge ssh` and type the code from the TV. `tizenforge ssh <command>` runs a command. For a script, `--ssh-key FILE` copies a public key file and adds the step `ssh-keys`.
-- `python3` adds Python 3 with pip to TizenForge SSH. It needs `sshd`.
-- `strace` adds strace to TizenForge SSH. It needs `sshd`.
+- `ssh-user` is SSH (User), an SSH server with SFTP on port 2222. Its shells run as `owner`, without root. `tizenforge install ssh-user` also installs it on a TV without root.
+- `ssh-root` is SSH (Root), the same server on port 22. Its shells run as `root` and have full control of the TV. Usually you need only one of the two packages.
+  - Setup copies no key. Open the app SSH (User) or SSH (Root) on the TV, select `Add a computer`, run `tizenforge ssh` and type the code from the TV.
+  - For a script, `--ssh-key FILE` copies a public key file and adds the step `ssh-user-keys` or `ssh-root-keys`.
+- `python3` adds Python 3 with pip to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
+- `strace` adds strace to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
 - `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` also installs it when necessary.
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
@@ -59,7 +62,7 @@ After each step, setup does a check on the TV:
 
 - A package must be in the package database with the expected version, and its services that start at boot must run.
 - For `home`, the Home app must be Startup, and Startup must open the Launcher. Setup closes the Launcher, presses the Home key and waits until the Launcher runs.
-- For `sshd`, port 22 of the TV must answer. With keys, `ssh root@<tv>` must log in.
+- For `ssh-root`, port 22 of the TV must answer, and for `ssh-user`, port 2222. With keys, `ssh` must log in as `root` or as `owner`.
 
 When a check fails, setup prints the error and asks what to do:
 

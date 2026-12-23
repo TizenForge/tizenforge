@@ -29,14 +29,25 @@
       "about": "only the apps that you allow get network access"
     },
     {
-      "name": "sshd",
-      "title": "TizenForge SSH",
-      "id": "io.github.tizenforge.sshd",
-      "root": true,
+      "name": "ssh-user",
+      "title": "TizenForge SSH (User)",
+      "id": "io.github.tizenforge.sshd.user",
       "repo": "sshd",
+      "attr": "user",
       "version": "0.2.0",
       "optional": true,
-      "about": "root shell and file access from your PC, with keys and no password"
+      "about": "shell and file access from your PC without root, on port 2222"
+    },
+    {
+      "name": "ssh-root",
+      "title": "TizenForge SSH (Root)",
+      "id": "io.github.tizenforge.sshd.root",
+      "root": true,
+      "repo": "sshd",
+      "attr": "root",
+      "version": "0.2.0",
+      "optional": true,
+      "about": "shell and file access from your PC with full control of the TV, on port 22"
     },
     {
       "name": "python3",
@@ -44,10 +55,10 @@
       "id": "io.github.tizenforge.sshd.tools.python3",
       "repo": "sshd",
       "attr": "python3",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
-      "requires": "sshd",
-      "about": "the python3 and pip commands in SSH sessions; needs TizenForge SSH"
+      "requires": ["ssh-user", "ssh-root"],
+      "about": "the python3 and pip commands in SSH sessions; needs one of the SSH packages"
     },
     {
       "name": "strace",
@@ -55,10 +66,10 @@
       "id": "io.github.tizenforge.sshd.tools.strace",
       "repo": "sshd",
       "attr": "strace",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
-      "requires": "sshd",
-      "about": "the strace command in SSH sessions; needs TizenForge SSH"
+      "requires": ["ssh-user", "ssh-root"],
+      "about": "the strace command in SSH sessions; needs one of the SSH packages"
     },
     {
       "name": "hdmi",

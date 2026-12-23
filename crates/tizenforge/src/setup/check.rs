@@ -143,7 +143,7 @@ pub fn summary(findings: &[Finding]) -> String {
         return format!("Not supported: TizenForge does not work on this TV. Failed: {}.", failed.join(", "));
     }
     match (has(Status::Failed), has(Status::Warning)) {
-        (true, _) => "Ready for Android apps. SSH, Firewall and the full setup do not work, because the root session did not start.",
+        (true, _) => "Ready for Android apps. SSH (Root), Firewall and the full setup do not work, because the root session did not start.",
         (false, true) => "Ready, with warnings.",
         (false, false) => "Ready.",
     }

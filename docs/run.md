@@ -1,10 +1,10 @@
 # Run and install apps
 
 - `tizenforge install <file>` installs an `.apk`, `.tpk` or `.wgt` file. It signs a package if necessary, as [Certificates](#certificates) describes.
-- `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh` or `firewall`. The names are those of `tizenforge setup --with`, and `ssh` is `sshd`. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
+- `tizenforge install <name>` downloads and installs one TizenForge package, for example `ssh-user` or `firewall`. The names are those of `tizenforge setup --with`. For `ssh`, it asks for `ssh-user` or `ssh-root`, and without a terminal it prints both commands and stops. `<name>@<version>` installs one release, also an older one, for example `atl@0.1.0`.
 - `tizenforge install launcher` installs the Launcher without root. In a terminal, it asks if the Launcher becomes your home screen. In a script, it prints the command for this.
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
-- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh`. Another app needs its package ID. Firewall, and each app that TizenForge System installed on the TV, need `--root`.
+- `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, and each app that TizenForge System installed on the TV, need `--root`.
   - Before the uninstall of the Launcher, the Home button goes back to Samsung Home when it opens the Launcher directly.
   - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
@@ -43,20 +43,21 @@ A build of the runtime that is equal to the build on the TV gives no install, so
 
 ## Root and autostart
 
-A normal Android install uses the developer connection. A new service that starts with the TV needs a separate decision. This applies to named packages such as SSH and Firewall and to your own `.tpk` and `.wgt` files with a startup service.
+A normal Android install uses the developer connection. A new service that starts with the TV needs a separate decision. This applies to named packages such as SSH (Root) and Firewall and to your own `.tpk` and `.wgt` files with a startup service.
 
 The TV installer turns off autostart at each install. Only root can turn it back on.
 
 - Without `--root`, a new install asks once before using root. Answer **y** to install with autostart or **n** to cancel. A refusal installs nothing.
-- Without a terminal, the same request stops and prints two alternatives. Use `--root` to allow root or `--no-autostart` to install without enabling the service. SSH and Firewall need root to work.
+- Without a terminal, the same request stops and prints two alternatives. Use `--root` to allow root or `--no-autostart` to install without enabling the service. SSH (Root) and Firewall need root to work.
 - With `--root`, tizenforge asks in a terminal. In a script, `--autostart` or `--no-autostart` gives the answer.
+- `ssh-user` works without autostart, so its install without `--root` does not ask. Its app starts the service, and Startup starts it with the TV when Startup is the Home app.
 - An update keeps the present state. When autostart is off, an update needs no flag.
 
 With autostart, tizenforge sets `app_onboot` and `app_autorestart` in the package database from the manifest of the `.tpk` or the `.wgt`, and starts the on-boot services at once. It does not start a service that the user turned off on the Startup page of the TizenForge app. A service with the metadata `http://tizenforge.github.io/metadata/on-boot` also starts without these flags when Startup is the Home app. `tizenforge run` never turns on autostart for a new package.
 
 With `--root`, tizenforge also creates the data folder `/home/owner/apps_rw/<package>/data` of a package with a service, with owner `owner`, group `system_share`, mode `2755` and SMACK label `User::Pkg::<package>`. `install` fails when a service does not start, but it still starts the other services. It starts the Home app again when the install ended it.
 
-Some packages work only with root, for example SSH and Firewall. With `--root`, tizenforge tries to get root before the download, and it installs nothing when this fails. Without `--root`, it only warns when the project did not test the firmware.
+Some packages work only with root, for example SSH (Root) and Firewall. With `--root`, tizenforge tries to get root before the download, and it installs nothing when this fails. Without `--root`, it only warns when the project did not test the firmware.
 
 ## Certificates
 

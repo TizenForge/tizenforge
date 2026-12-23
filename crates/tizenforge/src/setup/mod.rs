@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::home::{add_choice, choose, home_control};
 use crate::paths::{APPS_RW, PARSER_DB};
 use crate::session::{Host, Session, quote as q};
-use manifest::{Package, manifest};
+use manifest::{Login, Package, manifest};
 use record::{Change, Record, State, StepRecord};
 use serde_json::Value;
 use source::Sources;
@@ -69,7 +69,8 @@ enum Step {
     Root,
     Package(&'static Package),
     Home,
-    Keys,
+    /// Copies the public keys to this SSH package.
+    Keys(&'static Package),
 }
 
 impl Step {
@@ -79,7 +80,7 @@ impl Step {
             Step::Root => "root".into(),
             Step::Package(package) => package.name.clone(),
             Step::Home => "home".into(),
-            Step::Keys => "ssh-keys".into(),
+            Step::Keys(package) => format!("{}-keys", package.name),
         }
     }
 
@@ -89,7 +90,7 @@ impl Step {
             Step::Root => "Get temporary root access".into(),
             Step::Package(package) => format!("Install {} {}", package.title, package.version),
             Step::Home => "Make the TizenForge Launcher the home screen".into(),
-            Step::Keys => "Copy the SSH public keys to the TV".into(),
+            Step::Keys(package) => format!("Copy the public keys to {}", package.title),
         }
     }
 }
@@ -107,8 +108,8 @@ fn plan(optional: &[String], keys: bool) -> Vec<Step> {
     steps.push(Step::Home);
     for package in manifest().packages.iter().filter(|package| package.optional && optional.contains(&package.name)) {
         steps.push(Step::Package(package));
-        if package.name == "sshd" && keys {
-            steps.push(Step::Keys);
+        if package.ssh().is_some() && keys {
+            steps.push(Step::Keys(package));
         }
     }
     steps
@@ -138,8 +139,8 @@ pub fn resolve_host(argument: Option<String>) -> Result<String> {
 const SETUP_INSTALL: crate::install::Options =
     crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::On, confirm: None };
 
-/// Adds the public keys to TizenForge SSH. Returns false when the TV has all of them.
-pub(crate) fn copy_keys(host: &dyn Host, files: &[PathBuf]) -> Result<bool> {
+/// Adds the public keys to an SSH package. Returns false when the TV has all of them.
+pub(crate) fn copy_keys(host: &dyn Host, package: &Package, files: &[PathBuf]) -> Result<bool> {
     let mut keys = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(file)?;
@@ -148,7 +149,7 @@ pub(crate) fn copy_keys(host: &dyn Host, files: &[PathBuf]) -> Result<bool> {
     if keys.is_empty() {
         return Ok(false);
     }
-    let file = authorized_keys();
+    let file = authorized_keys(package);
     let current = host.run(&format!("cat {} 2>/dev/null; true", q(&file)), 30, false)?;
     let missing: Vec<&String> = keys.iter().filter(|key| !current.lines().any(|line| line.trim() == key.as_str())).collect();
     if missing.is_empty() {
@@ -163,12 +164,20 @@ pub(crate) fn copy_keys(host: &dyn Host, files: &[PathBuf]) -> Result<bool> {
         text.push('\n');
     }
     host.push(text.as_bytes(), &file, 0o600)?;
-    host.run(&format!("chown owner:users {0} && chmod 600 {0} && chsmack -a User::Pkg::{1} {0}", q(&file), package("sshd").id), 30, true)?;
+    host.run(&format!("chown owner:users {0} && chmod 600 {0} && chsmack -a User::Pkg::{1} {0}", q(&file), package.id), 30, true)?;
     Ok(true)
 }
 
 /// The user pairs a computer with the app of TizenForge SSH, so the CLI copies no key.
-pub(crate) const PAIRING: &str = "To open a shell on the TV, open the app SSH on the TV and select `Add a computer`. Then run `tizenforge ssh` and type the code from the TV.";
+pub(crate) fn pairing(package: &Package) -> String {
+    let app = package.title.trim_start_matches("TizenForge ");
+    let (user, more) = package
+        .ssh()
+        .map_or(("", ""), |login| if login.port == 22 { ("--root", "") } else { ("--user", " The app also starts the service.") });
+    format!(
+        "To open a shell on the TV, open the app {app} on the TV and select `Add a computer`.{more} Then run `tizenforge ssh {user}` and type the code from the TV."
+    )
+}
 
 struct Run<'a> {
     host: &'a Session,
@@ -212,7 +221,7 @@ impl Run<'_> {
             Step::Root => Ok(None),
             Step::Package(package) => self.install(package),
             Step::Home => self.set_home(),
-            Step::Keys => self.copy_keys(),
+            Step::Keys(package) => self.copy_keys(package),
         }
     }
 
@@ -275,8 +284,8 @@ impl Run<'_> {
         Ok(changed.then(|| Change::Home { previous, cold_boot, startup: startup.clone(), chosen_previous, chosen: launcher.clone() }))
     }
 
-    fn copy_keys(&mut self) -> Result<Option<Change>> {
-        Ok(copy_keys(self.host, &self.keys)?.then(|| Change::Keys { file: authorized_keys() }))
+    fn copy_keys(&mut self, package: &Package) -> Result<Option<Change>> {
+        Ok(copy_keys(self.host, package, &self.keys)?.then(|| Change::Keys { file: authorized_keys(package) }))
     }
 
     fn check(&self, step: Step) -> Result<String> {
@@ -305,7 +314,7 @@ impl Run<'_> {
             }
             Step::Package(package) => self.check_package(package),
             Step::Home => self.check_home(),
-            Step::Keys => self.check_keys(),
+            Step::Keys(package) => self.check_keys(package),
         }
     }
 
@@ -332,9 +341,9 @@ impl Run<'_> {
             1 => text.push_str(", its service runs"),
             number => text.push_str(&format!(", its {number} services run")),
         }
-        if package.name == "sshd" {
-            port_open(&self.address, 22)?;
-            text.push_str(&format!(". Port 22 of {} answers", self.address));
+        if let Some(Login { port, .. }) = package.ssh() {
+            port_open(&self.address, port)?;
+            text.push_str(&format!(". Port {port} of {} answers", self.address));
         }
         Ok(text)
     }
@@ -379,17 +388,20 @@ impl Run<'_> {
         Ok("The Home key opens Startup, and Startup opens the Launcher".into())
     }
 
-    fn check_keys(&self) -> Result<String> {
-        let file = authorized_keys();
+    fn check_keys(&self, package: &Package) -> Result<String> {
+        let login = package.ssh().expect("an SSH package");
+        let file = authorized_keys(package);
         let lines = self.host.run(&format!("grep -c . {} 2>/dev/null; true", q(&file)), 30, false)?;
         let number = lines.trim().parse().unwrap_or(0);
         if number == 0 {
             return Ok("The TV has no SSH key, so you cannot log in yet".into());
         }
         let keys = count(number, "key");
-        port_open(&self.address, 22)?;
-        let login = std::process::Command::new("ssh")
+        port_open(&self.address, login.port)?;
+        let result = std::process::Command::new("ssh")
             .args([
+                "-p",
+                &login.port.to_string(),
                 "-o",
                 "BatchMode=yes",
                 "-o",
@@ -401,21 +413,23 @@ impl Run<'_> {
                 "-o",
                 "LogLevel=ERROR",
             ])
-            .arg(format!("root@{}", self.address))
-            .arg("id -u")
+            .arg(format!("{}@{}", login.user, self.address))
+            .arg("id -un")
             .output();
-        match login {
-            Ok(output) if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "0" => {
-                if stale_host_key(&self.address) {
+        match result {
+            Ok(output) if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == login.user => {
+                if stale_host_key(&self.address, login) {
                     println!(
-                        "  ! The host key of TizenForge SSH changed. Remove the old key with `ssh-keygen -R {}`, then log in.",
-                        self.address
+                        "  ! The host key of {} changed. Remove the old key with `ssh-keygen -R '{}'`, then log in.",
+                        package.title,
+                        known_host(&self.address, login)
                     );
                 }
-                Ok(format!("The TV has {keys}, and ssh root@{} logs in", self.address))
+                Ok(format!("The TV has {keys}, and ssh {}@{} logs in", login.user, self.address))
             }
             Ok(output) => Err(Error::message(format!(
-                "{file} has {keys}, but ssh root@{} fails: {}",
+                "{file} has {keys}, but ssh {}@{} fails: {}",
+                login.user,
                 self.address,
                 String::from_utf8_lossy(&output.stderr).trim()
             ))),
@@ -537,25 +551,42 @@ fn release_remotes(host: &dyn Host) -> Result<()> {
     })
 }
 
-/// Replaces tizenforge with `ssh root@<host> <args>`.
-pub fn ssh(host: &str, args: &[String]) -> Result<i32> {
+/// Replaces tizenforge with `ssh <user>@<host> <args>`. Without a selection, SSH (Root) goes first.
+pub fn ssh(host: &str, selection: Option<Login>, args: &[String]) -> Result<i32> {
     use std::os::unix::process::CommandExt;
-    let open = (host, 22)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .is_some_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok());
-    if !open {
-        return Err(Error::message(format!(
-            "port 22 of {host} does not answer; install TizenForge SSH with `tizenforge install --root ssh`"
-        )));
+    let answers = |login: &Login| {
+        let address = (host, login.port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next());
+        address.is_some_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok())
+    };
+    let candidates = selection.map_or_else(|| vec![manifest::ROOT, manifest::USER], |login| vec![login]);
+    let Some(login) = candidates.iter().find(|login| answers(login)) else {
+        return Err(Error::message(match selection {
+            Some(Login { port: 22, .. }) => {
+                format!("port 22 of {host} does not answer; install SSH (Root) with `tizenforge install --root ssh-root`")
+            }
+            Some(Login { port, .. }) => format!(
+                "port {port} of {host} does not answer; open the app SSH (User) on the TV, or install it with `tizenforge install ssh-user`"
+            ),
+            None => format!(
+                "ports 22 and 2222 of {host} do not answer; open the app SSH on the TV, or install it with `tizenforge install ssh`"
+            ),
+        }));
+    };
+    if args.is_empty() {
+        eprintln!("Connecting as {} on port {}", login.user, login.port);
     }
-    let error = std::process::Command::new("ssh").arg(format!("root@{host}")).args(args).exec();
+    let error =
+        std::process::Command::new("ssh").args(["-p", &login.port.to_string()]).arg(format!("{}@{host}", login.user)).args(args).exec();
     Err(Error::message(format!("cannot run ssh: {error}")))
 }
 
-fn stale_host_key(address: &str) -> bool {
-    let known = std::process::Command::new("ssh-keygen").args(["-F", address]).output();
+/// The name of the TV in the file `known_hosts`.
+fn known_host(address: &str, login: Login) -> String {
+    if login.port == 22 { address.into() } else { format!("[{address}]:{}", login.port) }
+}
+
+fn stale_host_key(address: &str, login: Login) -> bool {
+    let known = std::process::Command::new("ssh-keygen").args(["-F", &known_host(address, login)]).output();
     if !known.is_ok_and(|output| output.status.success()) {
         return false;
     }
@@ -565,14 +596,15 @@ fn stale_host_key(address: &str) -> bool {
         command.args(["-o", option]);
     }
     command
-        .arg(format!("root@{address}"))
+        .args(["-p", &login.port.to_string()])
+        .arg(format!("{}@{address}", login.user))
         .arg("true")
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stderr).contains("Host key verification failed"))
 }
 
-fn authorized_keys() -> String {
-    format!("{APPS_RW}/{}/data/authorized_keys", package("sshd").id)
+fn authorized_keys(package: &Package) -> String {
+    format!("{APPS_RW}/{}/data/authorized_keys", package.id)
 }
 
 fn wait_running(host: &dyn Host, app: &str, seconds: u64) -> Result<bool> {
@@ -663,11 +695,8 @@ fn select_optional(options: &Options, record: &Record) -> Result<Vec<String>> {
             if !package.optional {
                 return Err(Error::message(format!("{name} is not optional; setup always installs it")));
             }
-            if let Some(required) = &package.requires
-                && !names.contains(required)
-                && !selected.contains(required)
-            {
-                return Err(Error::message(format!("{name} needs {required}; add it to --with")));
+            if package.lacks(names) && package.lacks(&selected) {
+                return Err(Error::message(format!("{name} needs {}; add one to --with", package.requires.join(" or "))));
             }
         }
         for name in names {
@@ -773,7 +802,7 @@ impl Run<'_> {
             (Step::Package(_), Some(_)) => "Installed. ".into(),
             (Step::Package(_), None) => "Skipped, already on the TV. ".into(),
             (Step::Home, Some(_)) => "Changed. ".into(),
-            (Step::Home | Step::Keys, None) => "No change was necessary. ".into(),
+            (Step::Home | Step::Keys(_), None) => "No change was necessary. ".into(),
             _ => String::new(),
         }
     }
@@ -838,9 +867,7 @@ fn next_steps(optional: &[String]) -> Vec<String> {
     } else {
         "Install an Android app:  tizenforge install app.apk (this also installs the Android runtime)".into()
     });
-    if has("sshd") {
-        lines.push(PAIRING.into());
-    }
+    lines.extend(manifest().packages.iter().filter(|package| package.ssh().is_some() && has(&package.name)).map(pairing));
     lines.push("Add a tool:              tizenforge setup --with firewall".into());
     lines.push("Undo the setup:          tizenforge setup --remove".into());
     lines
@@ -889,7 +916,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
 
     let optional = select_optional(options, &run.record)?;
     let steps = plan(&optional, options.ssh_keys.is_some());
-    if steps.contains(&Step::Keys) {
+    if steps.iter().any(|step| matches!(step, Step::Keys(_))) {
         run.keys = options.ssh_keys.clone().unwrap_or_default();
     }
     println!();
@@ -909,7 +936,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
         println!();
         println!("{} {}", ui::dim(&format!("[{}/{}]", number + 1, steps.len())), step.title());
         // A step that is done and still passes its check needs no new action. A key file from the user is a new action.
-        let new_keys = step == Step::Keys && options.ssh_keys.is_some();
+        let new_keys = matches!(step, Step::Keys(_)) && options.ssh_keys.is_some();
         if !new_keys
             && run.record.last(&step.id()).is_some_and(|entry| entry.state == State::Done)
             && let Ok(check) = run.check(step)
@@ -1051,10 +1078,10 @@ mod tests {
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
         let ids: Vec<String> = plan(&[], false).iter().map(Step::id).collect();
         assert_eq!(ids, ["system", "launcher", "home"]);
-        let ids: Vec<String> = plan(&["sshd".into(), "firewall".into()], true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["system", "launcher", "home", "firewall", "sshd", "ssh-keys"]);
-        let ids: Vec<String> = plan(&["python3".into(), "sshd".into()], false).iter().map(Step::id).collect();
-        assert_eq!(ids[3..], ["sshd", "python3"]);
+        let ids: Vec<String> = plan(&["ssh-root".into(), "firewall".into()], true).iter().map(Step::id).collect();
+        assert_eq!(ids, ["system", "launcher", "home", "firewall", "ssh-root", "ssh-root-keys"]);
+        let ids: Vec<String> = plan(&["python3".into(), "ssh-root".into()], false).iter().map(Step::id).collect();
+        assert_eq!(ids[3..], ["ssh-root", "python3"]);
     }
 
     #[test]
@@ -1074,12 +1101,12 @@ mod tests {
             yes: true,
         };
         assert!(select_optional(&options, &Record::default()).is_err());
-        let options = Options { optional: Some(vec!["sshd".into()]), ..options };
-        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["sshd"]);
+        let options = Options { optional: Some(vec!["ssh-root".into()]), ..options };
+        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["ssh-root"]);
         let options = Options { optional: Some(vec!["strace".into()]), ..options };
         assert!(select_optional(&options, &Record::default()).is_err());
-        let options = Options { optional: Some(vec!["sshd".into(), "strace".into()]), ..options };
-        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["sshd", "strace"]);
+        let options = Options { optional: Some(vec!["ssh-root".into(), "strace".into()]), ..options };
+        assert_eq!(select_optional(&options, &Record::default()).unwrap(), ["ssh-root", "strace"]);
     }
 
     fn done(step: &str) -> StepRecord {
@@ -1088,7 +1115,7 @@ mod tests {
 
     #[test]
     fn a_new_selection_keeps_the_recorded_packages() {
-        let mut record = Record { optional: vec!["sshd".into()], ..Record::default() };
+        let mut record = Record { optional: vec!["ssh-root".into()], ..Record::default() };
         assert!(recorded_optional(&record).is_empty());
         for step in plan(&record.optional, false) {
             assert!(!complete(&record));
@@ -1103,15 +1130,15 @@ mod tests {
             ssh_keys: None,
             yes: true,
         };
-        assert_eq!(select_optional(&options, &record).unwrap(), ["sshd", "strace"]);
+        assert_eq!(select_optional(&options, &record).unwrap(), ["ssh-root", "strace"]);
     }
 
     #[test]
     fn a_removed_setup_starts_again() {
-        let mut record = Record { optional: vec!["sshd".into()], ..Record::default() };
+        let mut record = Record { optional: vec!["ssh-root".into()], ..Record::default() };
         let change = Change::Package { id: "a.system".into(), version: "0.1.0".into(), previous: None };
         record.push(StepRecord { change: Some(change), ..done("system") });
-        assert_eq!(recorded_optional(&record), ["sshd"]);
+        assert_eq!(recorded_optional(&record), ["ssh-root"]);
         record.push(StepRecord { state: State::Reverted, ..done("system") });
         assert!(recorded_optional(&record).is_empty());
     }
@@ -1120,7 +1147,7 @@ mod tests {
     fn the_next_steps_fit_the_selection() {
         let without = next_steps(&[]).join("\n");
         assert!(without.contains("also installs the Android runtime") && !without.contains("tizenforge ssh"));
-        let with = next_steps(&["atl".into(), "sshd".into()]).join("\n");
+        let with = next_steps(&["atl".into(), "ssh-root".into()]).join("\n");
         assert!(with.contains("install app.apk") && with.contains("tizenforge ssh") && !with.contains("also installs"));
     }
 }
