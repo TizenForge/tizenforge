@@ -159,7 +159,7 @@ def read_state():
         "home_appid": read_string(HOME_KEY),
         "autostart": required_int(AUTO_KEY),
         "startup_appid": read_string(STARTUP_KEY),
-        "cold_boot": read_int(COLD_BOOT_KEY),
+        "cold_boot": required_int(COLD_BOOT_KEY),
     }
 
 
@@ -168,7 +168,7 @@ def capture():
         "home": current_home(),
         "home_appid": required_string(HOME_KEY),
         "autostart": required_int(AUTO_KEY),
-        "cold_boot": read_int(COLD_BOOT_KEY),
+        "cold_boot": required_int(COLD_BOOT_KEY),
     }
 
 
@@ -176,7 +176,7 @@ def capture_boot():
     return {
         "home_appid": required_string(HOME_KEY),
         "autostart": required_int(AUTO_KEY),
-        "cold_boot": read_int(COLD_BOOT_KEY),
+        "cold_boot": required_int(COLD_BOOT_KEY),
     }
 
 
@@ -202,8 +202,7 @@ def write_boot_keys(target):
 def restore_boot(previous):
     write_string(HOME_KEY, previous["home_appid"])
     write_int(AUTO_KEY, previous["autostart"])
-    if previous["cold_boot"] is not None:
-        write_int(COLD_BOOT_KEY, previous["cold_boot"])
+    write_int(COLD_BOOT_KEY, previous["cold_boot"])
 
 
 def restore(previous):

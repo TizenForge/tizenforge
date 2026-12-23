@@ -27,7 +27,7 @@ Group commands by task. Show common options before automation, testing and build
 | Command | Terminal | Redirected standard output |
 | --- | --- | --- |
 | install, uninstall, home, run, key, screenshot, power, push, pull, vconf | Short summary by default. Use `--json` for the script format. | Preserve the JSON schema, including scalar strings, and exit status. |
-| check, setup, reset, report | Readable text with status words or symbols. | Plain text. No terminal color codes. |
+| check, setup, teardown, report | Readable text with status words or symbols. | Plain text. No terminal color codes. |
 | exec, ssh, log, lock | Preserve the command or log stream. | Preserve the command or log stream. |
 
 Questions, download progress and diagnostics belong on standard error. JSON selection changes presentation only. It never grants permission. Keep the existing flags for unattended installation. Avoid redraws and color-only distinctions. Respect `NO_COLOR`.

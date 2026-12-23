@@ -1,6 +1,7 @@
 pub mod apk;
 pub mod apk_build;
 pub mod app;
+pub mod bootstrap;
 pub mod cli;
 pub mod config;
 pub mod error;
@@ -8,7 +9,6 @@ pub mod hint;
 pub mod home;
 pub mod install;
 pub mod logs;
-pub mod onboard;
 pub mod paths;
 pub mod power;
 pub mod report;

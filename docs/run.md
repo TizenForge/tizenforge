@@ -6,7 +6,7 @@
 - `tizenforge run <target>` builds, installs and starts an app. Add `--root` for its log, exit code and screenshots.
 - `tizenforge uninstall <name or package ID>` uninstalls a package and its data without a backup. It accepts the names of `install`, for example `tizenforge uninstall ssh-user`. Another app needs its package ID. Firewall, System and each app that TizenForge System installed on the TV with its root helpers need `--root`.
   - Before the uninstall of the Launcher, tizenforge makes Samsung Home the Home app again when the Launcher is the Home app. Without root, it resets the boot settings over SSH (User), and the TV resets the Home button itself. When SSH (User) or its Python 3 is missing, tizenforge shows a warning and asks before the removal.
-  - System stays while its app Startup is the Home app. Use `tizenforge setup --remove` for it, on a TV without root with `--no-root`.
+  - System stays while its app Startup is the Home app. Use `tizenforge teardown` for it.
   - Before the uninstall of the Android runtime (`atl`), tizenforge shows the Android apps that need it, and asks in a terminal.
 
 `log`, `run --installed` and `home set` accept the same names. In a terminal, the commands print a short result. In a pipe or with `--json`, they print JSON, as [Output](cli.md#output-contract) describes.

@@ -389,10 +389,10 @@ pub fn leave(host: &dyn Host, package: &str) -> Result<()> {
     if !button && !selects(&state, "home_appid", package) {
         return Ok(());
     }
-    // System holds the remote controls while Startup is the Home app, and only setup and reset give them back.
+    // System holds the remote controls while Startup is the Home app, and only setup and teardown give them back.
     if startup_of(&state).is_some() {
         return Err(Error::message(
-            "Startup, an app of TizenForge System, is your Home app. Remove the full setup instead:\n  tizenforge setup --remove\nWithout root, add --no-root. Or remove everything of TizenForge with root:\n  tizenforge reset",
+            "Startup, an app of TizenForge System, is your Home app. Remove the setup instead:\n  tizenforge teardown",
         ));
     }
     if host.has_root()? {
@@ -572,7 +572,7 @@ mod tests {
             assert_eq!(changes(root, samsung, samsung, "org.example.system").unwrap(), (false, false));
         }
         let startup = "org.example.system.startup";
-        assert!(changes(true, startup, startup, "org.example.system").unwrap_err().to_string().contains("setup --remove"));
+        assert!(changes(true, startup, startup, "org.example.system").unwrap_err().to_string().contains("tizenforge teardown"));
     }
 
     #[test]

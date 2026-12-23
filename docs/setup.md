@@ -1,6 +1,6 @@
 # Set up a TV
 
-`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. `tizenforge setup --remove` makes Samsung Home the Home app again and removes what setup installed. `tizenforge reset` removes the TizenForge packages and their changes, also without a setup record. Setup normally uses root. For a TV without root, see [Set up without root](#set-up-without-root).
+`tizenforge setup` takes a Samsung TV with Developer Mode to a working TizenForge setup. It installs TizenForge System and Launcher, and it makes Startup, an app of System, the Home app. Startup opens the Launcher. Setup normally uses root. `tizenforge teardown` removes TizenForge and restores Samsung Home. For a TV without root, see [Set up without root](#set-up-without-root).
 
 The project tested setup only on the Samsung S90C with Tizen 7.0 and the firmware `T-PTMCDEUC-2000.2`. Setup checks each step on the TV, so a TV that does not work stops at a clear step, and you can roll back.
 
@@ -69,7 +69,7 @@ This setup never uses root. It installs System and Launcher and offers only the 
 - Startup starts the services. The TV itself does not start them at boot.
 - Run `tizenforge setup` with root to make Startup the Home app.
 - `--ssh-key FILE` works without root for SSH (User). Setup stages the key in the SDK folder and starts the SSH (User) service.
-- The setup record keeps this choice, so `tizenforge setup --remove` also works without root. Without root, the removal resets the boot Home keys over SSH (User), so it needs the `ssh-user` package and your SSH key. Only root can change another Home key target. On another PC, add `--no-root`.
+- The setup record keeps this choice, so `tizenforge teardown` also works without root. Without root, the teardown resets the boot Home keys over SSH (User), so it needs the `ssh-user` package and your SSH key. Only root can change another Home key target.
 - A later `tizenforge setup` with root adds `system-root` and changes the Home app.
 
 ## Checks
@@ -96,42 +96,38 @@ Setup records each step and each change in `~/.local/state/tizenforge/setup/<add
 ## Remove TizenForge
 
 ```sh
-tizenforge setup --remove
-tizenforge setup --remove --all
+tizenforge teardown --dry-run
+tizenforge teardown
+tizenforge teardown --all
 ```
 
-`--remove` reverts the changes of setup, the newest first.
+`tizenforge teardown` removes TizenForge from the TV and restores Samsung Home. It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) and the Home helper. It fails early when neither works. Restart the TV after the teardown.
+
+With a setup record, the teardown restores the state before setup:
 
 - It uninstalls each package that setup installed. A package that was installed before setup stays installed.
-- It makes Samsung Home the Home app, also when another app was the Home app before setup.
-- Without root, the removal runs the Home helper over SSH (User) to reset the boot Home keys. It needs the `ssh-user` package and fails before it removes a package when the Home key opens another app.
+- It restores the Home app from before setup when that app is installed, and makes Samsung Home the Home app otherwise. It sets the cold boot setting from before setup back.
+- Without root, it resets the boot Home keys over SSH (User). It needs the `ssh-user` package and your SSH key. It fails before it removes a package when the Home key opens another app and only root can change it.
 
-`--all` also uninstalls the TizenForge packages of the setup list that setup did not install. It asks first, because the removal deletes the data of these apps. `--yes` confirms without a question. `--dry-run` shows the steps.
+Without a setup record, it removes all TizenForge packages and their changes. `--all` also removes TizenForge packages that existed before setup. It is the full removal, also when the setup record exists.
+
+The teardown finds the Android apps by the file `shared/res/app/<package ID>.apk` in each package. It lists them and asks about them in a separate question. `--apps` removes them without this question. Without them, the ATL runtime is gone, so these apps do not start.
+
+It asks before it starts, because the removal deletes the data of the apps, for example the Launcher settings and the SSH keys. `--yes` confirms without a question. `--dry-run` shows the list and removes nothing. It does not change Developer Mode.
+
+With root, the teardown does these steps:
+
+1. It restores the Home app. This also sets the automatic start of Smart Hub back.
+2. It waits until TizenForge System (Root) gives the remote controls back to the TV.
+3. It uninstalls the TizenForge packages: the Android apps if you agree, the optional packages, the ATL runtime, the Launcher, System (Root) and System. This also stops the services of System, the keys service and TizenForge SSH.
+4. It deletes the firewall chain `TF_FIREWALL` and its rules for IPv4 and IPv6. The option `wifi waits` of the firewall sets `AutoConnect=false` in saved WiFi profiles and names them in `/var/lib/connman/tizenforge-firewall.wifi`. When that list exists, the teardown sets `AutoConnect=true` again in these profiles and deletes the list. It does this also when the firewall was removed from the TV menu before the teardown.
+5. It stops the TizenForge processes that remain.
+6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge` when System is removed. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Run `install-keys.sh` again after a new setup.
+7. It restores the vendor boot hook of TizenForge Root before it removes the root package. It removes SSH (Root) last so that the connection ends with the teardown.
+
+After the teardown, tizenforge checks the TV: the Home app must be the target Home app, and no removed package, firewall chain, copy of the remote controls, process or staging folder must remain. It prints each change that it could not undo. A restart of the TV removes the firewall rules and the copies of the remote controls that remain. The teardown deletes the setup record of the TV on the PC.
 
 The removal of TizenForge Firewall also deletes its active rules. If you remove Firewall in the menu of the TV while it is On, the rules stay until the next restart.
-
-## Go back to Samsung Home
-
-```sh
-tizenforge reset --dry-run
-tizenforge reset
-```
-
-`tizenforge reset` removes the TizenForge packages and their changes from the TV. It restores the vendor boot hook of TizenForge Root before it removes the root package. Restart the TV after the reset. Reset does not need the setup record, so it also works after a manual install or on a TV that another PC set up. It uses SSH (Root), then it does these steps:
-
-1. It makes Samsung Home the Home app again. This also sets the automatic start of Smart Hub back. When the setup record has the cold boot setting from before setup, reset sets it back too.
-2. It waits until TizenForge System (Root) gives the remote controls back to the TV.
-3. It uninstalls all packages with an ID that starts with `io.github.tizenforge.`: the Android apps if you agree, the optional packages, the ATL runtime, the Launcher, System (Root) and System. This also stops the services of System, the keys service and TizenForge SSH.
-4. It deletes the firewall chain `TF_FIREWALL` and its rules for IPv4 and IPv6. The option `wifi waits` of the firewall sets `AutoConnect=false` in saved WiFi profiles and names them in `/var/lib/connman/tizenforge-firewall.wifi`. When that list exists, the reset sets `AutoConnect=true` again in these profiles and deletes the list. It does this also when the firewall was removed from the TV menu before the reset.
-5. It stops the TizenForge processes that remain.
-6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge`. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Only the installer of System (Root) uses them, so they go with System. Run `install-keys.sh` again after a new setup.
-7. It restores the vendor boot hook of TizenForge Root, then removes SSH (Root) last so that the connection ends with the reset.
-
-Reset finds the Android apps by the file `shared/res/app/<package ID>.apk` in each package. It lists them and asks about them in a separate question. `--apps` removes them without this question. Without them, the ATL runtime is gone, so these apps do not start.
-
-Reset asks before it starts, because the removal deletes the data of the apps, for example the Launcher settings and the SSH keys. `--yes` confirms without a question. `--dry-run` shows the list and removes nothing, but it also needs root. Reset does not change Developer Mode.
-
-After the reset, tizenforge checks the TV: Samsung Home must be the Home app, and no TizenForge package, firewall chain, copy of the remote controls, process or staging folder must remain. It prints each change that it could not undo. A restart of the TV removes the firewall rules and the copies of the remote controls that remain. Reset also deletes the setup record of the TV on the PC.
 
 ## Package sources
 

@@ -3,17 +3,17 @@
 pub mod check;
 pub mod manifest;
 pub mod record;
-mod reset;
 pub mod source;
+mod teardown;
 pub mod tv;
 pub mod ui;
 
-pub use reset::reset;
+pub use teardown::teardown;
 
 use crate::error::{Error, Result};
 use crate::home::{add_choice, choose, home_control};
 use crate::paths::{APPS_RW, PARSER_DB};
-use crate::session::{Host, Session, UserSession, quote as q};
+use crate::session::{Host, Session, quote as q};
 use manifest::{Login, Package, manifest};
 use record::{Change, Record, State, StepRecord};
 use serde_json::Value;
@@ -163,7 +163,7 @@ const SETUP_INSTALL_USER: crate::install::Options = crate::install::Options { au
 
 /// Adds the public keys to an SSH package. Returns false when the TV has all of them.
 pub(crate) fn copy_keys(host: &dyn Host, package: &Package, files: &[PathBuf]) -> Result<bool> {
-    let keys = crate::onboard::public_key_lines(files)?;
+    let keys = crate::bootstrap::public_key_lines(files)?;
     if keys.is_empty() {
         return Ok(false);
     }
@@ -204,7 +204,7 @@ struct Run<'a> {
     /// True on the first run of a setup with root. It installs over SDB and sets the boot Home app,
     /// but it does not test the services, which only start after the restart.
     bootstrap: bool,
-    /// True for `setup --remove`, which makes Samsung Home the target of the Home step.
+    /// True when the teardown removes TizenForge completely, which makes Samsung Home the target of the Home step.
     force_samsung_home: bool,
     address: String,
     options: &'a Options,
@@ -273,7 +273,7 @@ impl Run<'_> {
                         return Err(Error::message("root setup was cancelled"));
                     }
                 }
-                crate::onboard::acquire_root(&host, Some(&self.options.sources), self.options.ssh_keys.as_deref(), !self.options.yes)?;
+                crate::bootstrap::acquire_root(&host, Some(&self.options.sources), self.options.ssh_keys.as_deref(), !self.options.yes)?;
                 Ok(None)
             }
             Step::Package(package) => self.install(package),
@@ -362,9 +362,9 @@ impl Run<'_> {
 
     fn apply_keys(&mut self, package: &Package) -> Result<Option<Change>> {
         let login = if package.name == "ssh-user" { "user" } else { "root" };
-        let files = crate::onboard::choose_public_keys(self.options.ssh_keys.as_deref(), login, !self.options.yes)?;
+        let files = crate::bootstrap::choose_public_keys(self.options.ssh_keys.as_deref(), login, !self.options.yes)?;
         if package.name == "ssh-user" && !self.root {
-            crate::onboard::stage_user_key(self.host, &files)?;
+            crate::bootstrap::stage_user_key(self.host, &files)?;
             let service = format!("{}.service", package.id);
             self.host.sdb_service(&format!("appcmd:runapp:{service}"), 60)?;
             return Ok(Some(Change::Keys { file: authorized_keys(package) }));
@@ -427,7 +427,7 @@ impl Run<'_> {
         }
         // Without root, the app of the package starts its service at the first use.
         if let Some(Login { port, .. }) = package.ssh().filter(|_| self.root) {
-            port_open(&self.address, port)?;
+            crate::session::wait_port(&self.address, port, Duration::from_secs(20))?;
             text.push_str(&format!(". Port {port} of {} answers", self.address));
         }
         Ok(text)
@@ -510,7 +510,7 @@ impl Run<'_> {
             return Ok("The TV has no SSH key, so you cannot log in yet".into());
         }
         let keys = count(number, "key");
-        port_open(&self.address, login.port)?;
+        crate::session::wait_port(&self.address, login.port, Duration::from_secs(20))?;
         let result = std::process::Command::new("ssh")
             .args([
                 "-p",
@@ -629,7 +629,7 @@ impl Run<'_> {
 
     /// True when the removal needs the package until the last check.
     fn is_last_package(&self, id: &str) -> bool {
-        id == self.connection_id() || id == PYTHON3_ID
+        last_package(self.root, id)
     }
 
     fn defer(&mut self, id: &str) {
@@ -712,6 +712,11 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+fn last_package(root: bool, id: &str) -> bool {
+    let connection = if root { SSH_ROOT_ID } else { SSH_USER_ID };
+    id == connection || id == PYTHON3_ID
 }
 
 fn package_name(id: &str) -> String {
@@ -815,24 +820,6 @@ fn read(host: &dyn Host, root: bool, script: &str, timeout: u64) -> Result<Strin
         return Err(Error::message("this setup step needs SSH (Root)"));
     }
     host.run(script, timeout, true)
-}
-
-fn port_open(host: &str, port: u16) -> Result<()> {
-    let address = (host, port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .ok_or_else(|| Error::message(format!("{host} is not an address")))?;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
-            Ok(_) => return Ok(()),
-            Err(error) if Instant::now() >= deadline => {
-                return Err(Error::message(format!("port {port} of {host} does not answer: {error}")));
-            }
-            Err(_) => std::thread::sleep(Duration::from_secs(1)),
-        }
-    }
 }
 
 pub(crate) fn check_link(address: &str, session: &Session) -> Result<()> {
@@ -1073,7 +1060,7 @@ impl Run<'_> {
                 Choice::Stop => {
                     println!("Setup stopped. To continue at this step, run `tizenforge setup`.");
                     if has_changes {
-                        println!("To undo the changes, run `tizenforge setup --remove`.");
+                        println!("To undo the changes, run `tizenforge teardown`.");
                     }
                     print_report_hint();
                     return Ok(Outcome::Ended);
@@ -1105,7 +1092,7 @@ fn next_steps(optional: &[String], root: bool) -> Vec<String> {
     } else {
         "Add a tool:              tizenforge setup --no-root --with ssh-user".into()
     });
-    lines.push("Undo the setup:          tizenforge setup --remove".into());
+    lines.push("Undo the setup:          tizenforge teardown".into());
     lines
 }
 
@@ -1204,11 +1191,11 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     // restart. After the restart Startup starts SSH (Root), System (Root) and the other boot services,
     // and the next run of setup finishes the root-only work.
     if root && !session.has_root()? {
-        if !crate::onboard::root_service_active(&user)? {
+        if !crate::bootstrap::root_service_active(&user)? {
             return bootstrap(&user, address, options, record);
         }
         // The boot hook is installed and the root service runs. Wait for SSH (Root), which Startup starts.
-        crate::onboard::acquire_root(&session, Some(&options.sources), options.ssh_keys.as_deref(), false)?;
+        crate::bootstrap::acquire_root(&session, Some(&options.sources), options.ssh_keys.as_deref(), false)?;
         if !session.has_root()? {
             return Err(Error::message(
                 "tizenforge cannot use SSH (Root) on this TV after the restart. Open TizenForge SSH (Root) on the TV, or run `tizenforge setup` again",
@@ -1316,150 +1303,18 @@ fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
     }
 }
 
-/// True when the boot keys select Samsung Home.
-fn boots_to_samsung(state: &Value) -> bool {
-    state.get("home_appid").and_then(Value::as_str) == Some(SAMSUNG_HOME) && state.get("autostart").and_then(Value::as_i64) == Some(0)
-}
-
-/// `tizenforge setup --remove`: reverts the changes of setup and sets Samsung Home. A setup without root also goes without root.
-pub fn remove(address: String, all: bool, dry_run: bool, yes: bool, no_root: bool) -> Result<i32> {
-    let record = Record::load(&address)?.unwrap_or_default();
-    let recorded_no_root = record.no_root;
-    let root = !no_root && !recorded_no_root;
-    let session = if root { Session::with_root(address.clone()) } else { Session::new(address.clone()) };
-    let open = record.changes_to_revert();
-    let extra: Vec<&Package> = if all { manifest().packages.iter().rev().collect() } else { Vec::new() };
-    if dry_run {
-        println!("Preview for the TV at {address}. This changes nothing.");
-        println!();
-    }
-    println!("The removal does these steps on the TV at {address}:");
-    for index in &open {
-        let entry = &record.steps[*index];
-        let what = match entry.change.as_ref().expect("open change") {
-            Change::Package { id, previous: None, .. } => format!("uninstall {id}"),
-            Change::Package { id, previous: Some(previous), .. } => format!("keep {id}, because version {previous} was there before setup"),
-            Change::Home { .. } | Change::Keys { .. } => continue,
-        };
-        println!("  - {what}");
-    }
-    for package in &extra {
-        println!("  - uninstall {} if it is installed (--all)", package.id);
-    }
-    println!("  - make Samsung Home ({SAMSUNG_HOME}) the Home app");
-    if all {
-        println!("The removal deletes the data of these apps, for example the settings of the Launcher and the SSH keys.");
-    }
-    if dry_run {
-        return Ok(0);
-    }
-    if all && !yes {
-        if !interactive() {
-            return Err(Error::message("--all deletes app data; add --yes to confirm it"));
-        }
-        if !yes_no("Continue?", false)? {
-            return Ok(1);
-        }
-    }
-    let options =
-        Options { optional: None, sources: Sources::default(), dry_run: false, on_failure: OnFailure::Stop, no_root, ssh_keys: None, yes };
-    let user = UserSession::new(address.clone());
-    let host: &dyn Host = if root { &session } else { &user };
-    let mut run = Run {
-        host,
-        root,
-        bootstrap: false,
-        force_samsung_home: true,
-        address: address.clone(),
-        options: &options,
-        record,
-        deferred: Vec::new(),
-    };
-    check_link(&address, &session)?;
-    if root && !session.has_root()? {
-        return Err(Error::message(
-            "tizenforge cannot use SSH (Root) on this TV. To remove the packages that need no root:\n  tizenforge setup --remove --no-root",
-        ));
-    }
-    if !root {
-        let available = user.has_user().map_err(|error| Error::message(format!("cannot check SSH (User) on {address}: {error}")))?;
-        if !available {
-            let next = if recorded_no_root {
-                "Check the SSH key for SSH (User), or install it with `tizenforge install ssh-user`, then run the removal again"
-            } else {
-                "Check the SSH key for SSH (User), or install it with `tizenforge install ssh-user` and run the removal again; or run `tizenforge setup --remove` with root"
-            };
-            return Err(Error::message(format!(
-                "the removal without root resets the Home app over SSH (User), but SSH (User) on {address} does not log in. {next}"
-            )));
-        }
-    }
-    // Startup, an app of System, blocks the uninstall of System while it is the Home app. Give
-    // the TV back to Samsung Home first. With root, the helper changes the operation default and
-    // the boot keys. Without root, the owner can change only the boot keys over SSH (User), and
-    // the operation default of a no-root setup is already Samsung Home.
-    let state = home_control(host, &["get"])?;
-    let home = state.get("home").and_then(Value::as_str).unwrap_or("");
-    if root {
-        if home != SAMSUNG_HOME || !boots_to_samsung(&state) {
-            home_control(host, &["set", SAMSUNG_HOME])?;
-            println!("  {} The Home button opens Samsung Home", ui::success());
-        }
-    } else if home != SAMSUNG_HOME {
-        let message = if recorded_no_root {
-            format!("the Home key opens {home}, and only root can change it. Use `tizenforge setup` with root to restore Samsung Home")
-        } else {
-            format!("the Home key opens {home}, and only root can change it. Run `tizenforge setup --remove` without --no-root")
-        };
-        return Err(Error::message(message));
-    } else if !boots_to_samsung(&state) {
-        home_control(host, &["set-boot", SAMSUNG_HOME])?;
-        println!("  {} The TV boots to Samsung Home", ui::success());
-    }
-    if root {
-        release_remotes(&session)?;
-    }
-    run.rollback()?;
-    for package in extra {
-        if run.is_last_package(&package.id) {
-            run.defer(&package.id);
-        } else {
-            run.uninstall(&package.id)?;
-        }
-    }
-    let state = home_control(host, &["get"])?;
-    let home = state.get("home").and_then(Value::as_str).unwrap_or("");
-    if home != SAMSUNG_HOME {
-        return Err(Error::message(format!("the Home app is {home}, not {SAMSUNG_HOME}")));
-    }
-    if !boots_to_samsung(&state) {
-        let boot = state.get("home_appid").and_then(Value::as_str).unwrap_or("");
-        return Err(Error::message(format!("the TV boot keys select {boot}, not {SAMSUNG_HOME}")));
-    }
-    let mut remaining = Vec::new();
-    for package in &manifest().packages {
-        if run.deferred.contains(&package.id) {
-            continue;
-        }
-        if run.installed_version(&package.id)?.is_some() {
-            remaining.push(package.id.as_str());
-        }
-    }
-    run.uninstall_deferred()?;
-    let done = if root { "The Home button opens Samsung Home." } else { "The TV boots to Samsung Home." };
-    println!("{} The removal is complete. {done}", ui::success());
-    if !remaining.is_empty() {
-        println!(
-            "These TizenForge packages are still installed: {}. Remove them with `tizenforge setup --remove --all`.",
-            remaining.join(", ")
-        );
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_connection_and_python3_packages_go_last() {
+        assert!(last_package(true, SSH_ROOT_ID));
+        assert!(last_package(false, SSH_USER_ID));
+        assert!(last_package(true, PYTHON3_ID));
+        assert!(!last_package(true, SSH_USER_ID));
+        assert!(!last_package(false, SSH_ROOT_ID));
+    }
 
     #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
@@ -1625,15 +1480,5 @@ mod tests {
         assert!(without.contains("also installs the Android runtime") && without.contains("tizenforge ssh"));
         let with = next_steps(&["atl".into(), "ssh-root".into()], true).join("\n");
         assert!(with.contains("install app.apk") && with.contains("tizenforge ssh") && !with.contains("also installs"));
-    }
-
-    #[test]
-    fn samsung_boot_keys_need_no_autostart() {
-        let state = serde_json::json!({"home_appid": SAMSUNG_HOME, "autostart": 0});
-        assert!(boots_to_samsung(&state));
-        let state = serde_json::json!({"home_appid": SAMSUNG_HOME, "autostart": 1});
-        assert!(!boots_to_samsung(&state));
-        let state = serde_json::json!({"home_appid": "org.example.launcher", "autostart": 0});
-        assert!(!boots_to_samsung(&state));
     }
 }

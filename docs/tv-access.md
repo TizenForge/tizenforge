@@ -24,7 +24,7 @@ TizenForge Root runs a persistent root service and writes a status file with a h
 
 The first root setup installs TizenForge Root, System, System (Root), Launcher, Python 3 and SSH (Root) over SDB. The host CLI writes a marker and starts the hidden owner app `<prefix>.root.bootstrap` over SDB. The app writes the boot hook through the SDB sync race and sets Startup as the boot Home app with the shared boot keys. It stages the chosen public keys in the SDK folder for SSH (Root). Then the TV must restart. After the restart the boot hook starts the root service, and Startup starts SSH (Root) and the other boot services. The second setup run sets the Home key, enables the autostart flags and copies the keys to the SSH packages. Setup uses the public keys in `~/.ssh` or `--ssh-key FILE`. Pair a device in the SSH app only to add another key.
 
-A command uses root only with `--root`. Without this flag, tizenforge uses only fixed SDB services: `appcmd`, `vd_appinstall`, `vd_appuninstall`, `sync` SEND, STAT and LIST, and status queries such as `getduid`. It does not use the patched appinstall command injection or the SDK user. The exceptions are `install`, which can ask in a terminal, and the removal of a setup without root, which uses SSH (User) to reset the boot Home keys. The command `setup` uses root unless you give `--no-root`, and `reset` always needs root. A command marked "SDB" needs only Developer Mode.
+A command uses root only with `--root`. Without this flag, tizenforge uses only fixed SDB services: `appcmd`, `vd_appinstall`, `vd_appuninstall`, `sync` SEND, STAT and LIST, and status queries such as `getduid`. It does not use the patched appinstall command injection or the SDK user. The exceptions are `install`, which can ask in a terminal, and the teardown of a setup without root, which uses SSH (User) to reset the boot Home keys. The command `setup` uses root unless you give `--no-root`. The command `teardown` uses SSH (Root) when it works and SSH (User) for a setup without root. A command marked "SDB" needs only Developer Mode.
 
 | Command | Access | Behavior |
 | --- | --- | --- |
@@ -37,8 +37,8 @@ A command uses root only with `--root`. Without this flag, tizenforge uses only 
 | `check` | SDB and Root | Without `--root`, tizenforge checks the SDB services and installer. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
-| `setup` | Root, SDB or SSH (User) | `reset` needs SSH (Root). A setup without root can install packages over SDB and resets the boot Home keys over SSH (User) during removal. Steps that read TV files need SSH (Root). |
-| `reset` | Root | This command has no `--root` flag. |
+| `setup` | Root, SDB or SSH (User) | A setup without root can install packages over SDB. Teardown resets the boot Home keys over SSH (User). Steps that read TV files need SSH (Root). |
+| `teardown` | Root, SDB or SSH (User) | This command has no `--root` flag. It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) to reset the boot Home keys. A full teardown or `--all` needs SSH (Root). |
 | `exec`, `push`, `pull` | Root | tizenforge uses SSH (Root). `push` writes as root with the requested mode. |
 | `vconf` | Root | tizenforge reads and writes vconf keys through SSH (Root). |
 | `screenshot`, `key`, `log` | Root | tizenforge reads the screen and the logs, and writes the key events, through SSH (Root). |

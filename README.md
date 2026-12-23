@@ -70,7 +70,7 @@ For example, `./tizenforge install firewall` asks before using root to enable au
 ## Command reference
 
 - [Install, run and remove apps](docs/run.md) covers APK, TPK, WGT and named packages. [Logs](docs/logs.md) explains how to inspect a run.
-- [Set up a TV](docs/setup.md) covers optional tools, rollback, reset and issue reports.
+- [Set up a TV](docs/setup.md) covers optional tools, rollback, teardown and issue reports.
 - [TV access](docs/tv-access.md) covers the Home app, remote keys, screenshots, file transfers and power controls.
 - [Environment variables](docs/environment.md) includes `TV_HOST`. [Build and test](docs/build.md) covers development builds.
 

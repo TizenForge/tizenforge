@@ -14,8 +14,9 @@ use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Shell snippet that stores the Home application ID in `h`.
 pub const READ_HOME_APP: &str = "h=$(vconftool get db/appfw/home_appid | sed -n 's/.*value = \\([^ ]*\\).*/\\1/p')";
@@ -373,6 +374,25 @@ impl Host for Session {
 
     fn reachable(&self, timeout: u64) -> bool {
         Session::reachable(self, timeout)
+    }
+}
+
+/// Waits until `port` of `host` accepts a TCP connection.
+pub(crate) fn wait_port(host: &str, port: u16, wait: Duration) -> Result<()> {
+    let address = (host, port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addresses| addresses.next())
+        .ok_or_else(|| Error::message(format!("{host} is not an address")))?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(2)) {
+            Ok(_) => return Ok(()),
+            Err(error) if Instant::now() >= deadline => {
+                return Err(Error::message(format!("port {port} of {host} does not answer: {error}")));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(500)),
+        }
     }
 }
 

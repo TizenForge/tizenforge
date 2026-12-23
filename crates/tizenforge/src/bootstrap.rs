@@ -7,10 +7,9 @@ use crate::session::{Host, Session, quote as q};
 use crate::setup::manifest;
 use crate::setup::source::Sources;
 use rand_core::{OsRng, RngCore};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use tizenforge_root_core::onboard as marker;
+use tizenforge_root_core::marker;
 use tizenforge_root_core::service;
 
 /// The hidden app that writes the boot hook as owner.
@@ -24,9 +23,9 @@ const STARTUP_APP: &str = "io.github.tizenforge.system.startup";
 /// The package that serves SSH (Root).
 const SSH_ROOT_PACKAGE: &str = "io.github.tizenforge.sshd.root";
 /// The public key file that SSH (Root) imports.
-pub(crate) const ONBOARDING_KEY_ROOT: &str = "tizenforge-onboarding.pub";
+pub(crate) const BOOTSTRAP_KEY_ROOT: &str = "tizenforge-bootstrap.pub";
 /// The public key file that SSH (User) imports.
-pub(crate) const ONBOARDING_KEY_USER: &str = "tizenforge-onboarding-user.pub";
+pub(crate) const BOOTSTRAP_KEY_USER: &str = "tizenforge-bootstrap-user.pub";
 
 fn ensure_package(host: &dyn Host, name: &str, sources: Option<&Sources>) -> Result<()> {
     let package = manifest::find(name)?;
@@ -130,22 +129,10 @@ pub fn bootstrap_hook(host: &dyn Host, home: Option<&str>) -> Result<()> {
     }
 }
 
-fn port_open(host: &str, port: u16) -> bool {
-    let Some(address) = (host, port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()) else {
-        return false;
-    };
-    TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok()
-}
-
 fn wait_port(host: &str, port: u16, seconds: u64) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    while Instant::now() < deadline {
-        if port_open(host, port) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    Err(Error::message(format!("SSH (Root) on {host} did not open port {port}. Open TizenForge SSH (Root) on the TV and try again")))
+    crate::session::wait_port(host, port, Duration::from_secs(seconds)).map_err(|_| {
+        Error::message(format!("SSH (Root) on {host} did not open port {port}. Open TizenForge SSH (Root) on the TV and try again"))
+    })
 }
 
 pub(crate) fn default_public_keys() -> Vec<PathBuf> {
@@ -248,7 +235,7 @@ fn stage_public_keys(host: &dyn Host, files: &[PathBuf], login: &str) -> Result<
         return Err(Error::message(format!("no SSH public key found in the selected files. {KEY_INSTRUCTIONS}")));
     }
     let text = format!("{}\n", lines.join("\n"));
-    let name = if login == "root" { ONBOARDING_KEY_ROOT } else { ONBOARDING_KEY_USER };
+    let name = if login == "root" { BOOTSTRAP_KEY_ROOT } else { BOOTSTRAP_KEY_USER };
     let remote = format!("{SDK_TMP}/{name}");
     host.push_to_sdk_tmp(text.as_bytes(), &remote, 0o644)?;
     Ok(())
@@ -267,11 +254,11 @@ pub(crate) fn stage_user_key(host: &dyn Host, files: &[PathBuf]) -> Result<()> {
 
 fn ssh_login_message(host: &str) -> String {
     format!(
-        "SSH (Root) on {host} did not accept the onboarding key. Check the private key for the public key in ~/.ssh or in --ssh-key, then run `tizenforge setup` again"
+        "SSH (Root) on {host} did not accept the bootstrap key. Check the private key for the public key in ~/.ssh or in --ssh-key, then run `tizenforge setup` again"
     )
 }
 
-/// Stages the onboarding key, writes the boot hook, and finishes the root-only work.
+/// Stages the bootstrap key, writes the boot hook, and finishes the root-only work.
 ///
 /// The first call stages the public key, writes the boot hook, and makes Startup the boot Home app
 /// over SDB. It needs TizenForge Root and SSH (Root) on the TV, which `setup` installs over SDB

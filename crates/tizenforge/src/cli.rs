@@ -40,9 +40,9 @@ pub struct Root {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    /// Set up Launcher and services or undo setup. Uses root by default.
+    /// Set up Launcher and services. Uses root by default.
     #[command(
-        after_help = "Preview installation or removal before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --no-root --dry-run\n  tizenforge setup --remove --dry-run"
+        after_help = "Preview installation before making changes.\n\n  tizenforge setup --dry-run\n  tizenforge setup --with firewall --dry-run\n  tizenforge setup --no-root --dry-run"
     )]
     Setup {
         /// TV address to save for later commands
@@ -50,17 +50,11 @@ pub enum Commands {
         /// Preview changes without applying them
         #[arg(long)]
         dry_run: bool,
-        /// Restore Samsung Home and remove what setup installed
-        #[arg(long)]
-        remove: bool,
         /// Do not use root. Leaves out the tools that need it
         #[arg(long)]
         no_root: bool,
-        /// With --remove, include pre-existing packages
-        #[arg(long, requires = "remove")]
-        all: bool,
         /// Tools with commas: firewall,ssh-root,atl or none
-        #[arg(long, value_delimiter = ',', conflicts_with = "remove", value_name = "TOOLS")]
+        #[arg(long, value_delimiter = ',', value_name = "TOOLS")]
         with: Option<Vec<String>>,
         /// ask, continue, stop or rollback
         #[arg(long, default_value = "ask", help_heading = "Automation", value_name = "ACTION")]
@@ -81,14 +75,19 @@ pub enum Commands {
         #[arg(long, value_name = "FOLDER", help_heading = "Developer options")]
         packages: Option<String>,
     },
-    /// Remove the TizenForge packages and restore Samsung Home. Needs root.
-    #[command(after_help = "Preview removals first with tizenforge reset --dry-run.")]
-    Reset {
+    /// Remove TizenForge from the TV and restore Samsung Home.
+    #[command(
+        after_help = "Without a setup record, teardown removes all TizenForge packages.\nWith a record, it keeps packages that existed before setup. Add --all\nto remove those too.\n\n  tizenforge teardown --dry-run\n  tizenforge teardown --apps\n  tizenforge teardown --all"
+    )]
+    Teardown {
         /// TV address. Defaults to the saved address
         address: Option<String>,
         /// Preview changes without applying them
         #[arg(long)]
         dry_run: bool,
+        /// Also remove TizenForge packages that existed before setup
+        #[arg(long)]
+        all: bool,
         /// Also delete Android apps without a separate prompt
         #[arg(long)]
         apps: bool,
@@ -370,7 +369,7 @@ fn open(root: Root, needed: bool) -> Result<Session> {
 
 /// A session with root, or an error that says how to get root over SSH.
 fn root_session(host: &str) -> Result<Session> {
-    crate::onboard::root_session(host)
+    crate::bootstrap::root_session(host)
 }
 
 /// A session for install. It can start the root setup during the install question.
@@ -419,8 +418,9 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     let key_files: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
     let staged = (!key_files.is_empty()).then_some(key_files.as_slice());
     let ask_keys = key_files.is_empty() && options.confirm.is_some();
-    let out =
-        install::install_or_ask(session, &path, options, || crate::onboard::acquire_root_session(session.host(), None, staged, ask_keys))?;
+    let out = install::install_or_ask(session, &path, options, || {
+        crate::bootstrap::acquire_root_session(session.host(), None, staged, ask_keys)
+    })?;
     // Home selection is a separate choice. Report the completed install first.
     if output.human() {
         let version = crate::setup::source::tpk_version(&path).unwrap_or_default();
@@ -496,7 +496,7 @@ fn prepare_uninstall(host: &Session, id: &str, ask: Option<install::Confirm>) ->
             crate::home::leave(host, id)?;
         } else if is("system") {
             return Err(Error::message(format!(
-                "the uninstall of System needs root to restore the Home app:\n  {}\nTo undo a setup without root:\n  tizenforge setup --remove --no-root",
+                "the uninstall of System needs root to restore the Home app:\n  {}\nTo undo a setup:\n  tizenforge teardown",
                 again(&["--root"])
             )));
         } else if let Err(error) = leave_home_as_user(host.host(), id) {
@@ -529,11 +529,8 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
     let session = |root: Root| open(root, false);
     let rooted = |root: Root| open(root, true);
     match args.command {
-        Commands::Setup { address, dry_run, remove, no_root, all, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
+        Commands::Setup { address, dry_run, no_root, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
             let address = crate::setup::resolve_host(address)?;
-            if remove {
-                return crate::setup::remove(address, all, dry_run, yes, no_root);
-            }
             let mut sources = crate::setup::source::Sources { from_source, folder: packages.map(Into::into), ..Default::default() };
             for flake in &flakes {
                 let (name, reference) = crate::setup::source::parse_flake(flake)?;
@@ -555,9 +552,9 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             };
             crate::setup::setup(address, &options)
         }
-        Commands::Reset { address, dry_run, apps, yes } => {
+        Commands::Teardown { address, dry_run, all, apps, yes } => {
             let address = crate::setup::resolve_host(address)?;
-            crate::setup::reset(address, dry_run, yes, apps)
+            crate::setup::teardown(address, all, dry_run, yes, apps)
         }
         Commands::Check { root, address } => {
             let address = crate::setup::resolve_host(address)?;
@@ -735,7 +732,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                     None => {
                         let ask_keys = options.confirm.is_some();
                         let result = install::install_or_ask(&session, path, &options, || {
-                            crate::onboard::acquire_root_session(session.host(), None, None, ask_keys)
+                            crate::bootstrap::acquire_root_session(session.host(), None, None, ask_keys)
                         })?;
                         output.print(&result, || {
                             let name = install::package_ids(path).map(|(id, _)| output::name(&id)).unwrap_or_else(|_| wgt.clone());
