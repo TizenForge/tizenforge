@@ -110,8 +110,10 @@ pub enum Commands {
         #[command(flatten)]
         output: Output,
     },
-    /// Test the TV over SDB. It installs a probe app briefly and removes it. Add --root to test root access.
-    #[command(after_help = "Enable Developer Mode on the TV and restart it first.\n\n  tizenforge check\n  tizenforge check 192.0.2.50")]
+    /// Test the TV with a probe app. Add --root to test root access.
+    #[command(
+        after_help = "Enable Developer Mode on the TV and restart it first.\n\nThe check installs the probe app through SDB and removes it.\n\n  tizenforge check\n  tizenforge check 192.0.2.50"
+    )]
     Check {
         #[command(flatten)]
         root: Root,
