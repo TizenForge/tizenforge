@@ -7,7 +7,7 @@
       "id": "io.github.tizenforge.root",
       "root": true,
       "repo": "root",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": false
     },
     {
@@ -106,7 +106,7 @@
       "root": true,
       "repo": "addons",
       "attr": "hdmi",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
       "about": "DTS from an HDMI input to an eARC receiver; not tested with a receiver"
     },
@@ -117,7 +117,7 @@
       "root": true,
       "repo": "addons",
       "attr": "usb-ethernet",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
       "about": "a USB network adapter as the wired connection; not tested with an adapter"
     },
@@ -126,7 +126,7 @@
       "title": "Android runtime (ATL)",
       "id": "io.github.tizenforge.atl",
       "repo": "android-translation-layer",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "optional": true,
       "about": "necessary to install and run Android apps (APK files)"
     }

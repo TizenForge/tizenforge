@@ -1,7 +1,7 @@
 [package]
 name = "tizenforge-teardown"
 description = "App that restores Samsung Home during a teardown without root"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
