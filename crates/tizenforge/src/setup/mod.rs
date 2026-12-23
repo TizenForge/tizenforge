@@ -614,8 +614,10 @@ impl Run<'_> {
         if !self.root {
             return Ok(());
         }
-        if self.host.run(&crate::vendor::restore_script(), 30, false)?.trim() == "restored" {
-            println!("  {} The vendor boot hook is back", ui::success());
+        match self.host.run(&crate::vendor::restore_script(), 30, true) {
+            Ok(output) if output.trim() == "restored" => println!("  {} The vendor boot hook is back", ui::success()),
+            Ok(_) => println!("  {} The vendor boot hook was not restored", ui::failure()),
+            Err(error) => println!("  {} The vendor boot hook restore failed: {error}", ui::failure()),
         }
         Ok(())
     }
@@ -1063,6 +1065,7 @@ impl Run<'_> {
                 }
                 Choice::Rollback => {
                     self.rollback()?;
+                    self.uninstall_deferred()?;
                     println!("Setup undid all its changes.");
                     print_report_hint();
                     return Ok(Outcome::Ended);

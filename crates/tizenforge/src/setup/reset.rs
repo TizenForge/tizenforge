@@ -236,8 +236,10 @@ pub fn reset(address: String, dry_run: bool, yes: bool, apps: bool) -> Result<i3
     }
 
     println!("Restoring the vendor boot hook");
-    if session.run(&crate::vendor::restore_script(), 30, false)?.trim() == "restored" {
-        println!("  The vendor boot hook is back");
+    match session.run(&crate::vendor::restore_script(), 30, true) {
+        Ok(output) if output.trim() == "restored" => println!("  The vendor boot hook is back"),
+        Ok(_) => problems.push("the vendor boot hook did not report that it was restored".into()),
+        Err(error) => problems.push(format!("the vendor boot hook restore failed: {error}")),
     }
 
     println!("Stopping the root service");
