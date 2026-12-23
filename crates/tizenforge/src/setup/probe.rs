@@ -4,24 +4,13 @@
 //! system libraries and functions that TizenForge apps need. The app and the PC exchange
 //! files in the SDK staging folder, because SDB cannot read file content on newer firmware.
 
+use super::helper::{Helper, POLL_INTERVAL, TIMEOUT};
 use crate::error::{Error, Result};
 use crate::home::CHECK_LIBRARIES;
-use crate::paths::SDK_TMP;
 use crate::session::Host;
-use rand_core::{OsRng, RngCore};
-use std::fs;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// The package ID and the app ID of the probe app.
-pub const PACKAGE: &str = "io.github.tizenforge.probe";
-/// The request file in the SDK staging folder.
-pub const REQUEST_NAME: &str = "tizenforge-probe.request";
-/// The prefix of the result files in the SDK staging folder.
-pub const RESULT_PREFIX: &str = "tizenforge-probe.";
-/// The wait for the first answer of the probe app.
-pub const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
-/// The wait between two checks of the result files.
-pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
+const PROBE: Helper = Helper { id: "io.github.tizenforge.probe", title: "the probe app", prefix: "tizenforge-probe." };
 
 /// What the probe app verified in the owner context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,63 +22,20 @@ pub struct ProbeResult {
 /// Installs the probe app, runs the library check and removes the app again.
 pub fn run(host: &dyn Host) -> Result<ProbeResult> {
     let package = crate::session::asset("probe.tpk")?;
-    run_package(host, &package, PROBE_TIMEOUT, POLL_INTERVAL)
+    run_package(host, &package, TIMEOUT, POLL_INTERVAL)
 }
 
 fn run_package(host: &dyn Host, package: &[u8], timeout: Duration, poll: Duration) -> Result<ProbeResult> {
-    let temporary = tempfile::Builder::new().suffix(".tpk").tempfile()?;
-    fs::write(temporary.path(), package)?;
-    let options = crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::Off, confirm: None };
-    if crate::install::pkgmgr_has(host, PACKAGE)? {
-        let _ = crate::install::uninstall(host, PACKAGE);
-    }
-    if let Err(error) = crate::install::install_package(host, temporary.path(), &options) {
-        let _ = uninstall(host);
-        return Err(error);
-    }
-    let token = random_token()?;
-    let request = request_text(&token, CHECK_LIBRARIES);
-    let request_path = format!("{SDK_TMP}/{REQUEST_NAME}");
-    let started = host
-        .push_to_sdk_tmp(request.as_bytes(), &request_path, 0o644)
-        .and_then(|()| host.sdb_service(&format!("appcmd:runapp:{PACKAGE}"), 60))
-        .and_then(|output| {
-            if output.contains("successfully launched") || output.contains("already running") {
-                Ok(())
-            } else {
-                Err(Error::message(format!("the probe app did not start: {}", output.trim())))
-            }
-        });
-    let result = started.and_then(|()| wait_result(host, &token, timeout, poll));
-    let cleanup = uninstall(host);
-    match (result, cleanup) {
-        (Ok(result), Ok(())) => Ok(result),
-        (Ok(_), Err(error)) => Err(error),
-        (Err(error), _) => Err(error),
-    }
+    PROBE.install(host, package)?;
+    let result = PROBE.ask(host, &request_text(CHECK_LIBRARIES), timeout, poll);
+    let cleanup = PROBE.uninstall(host);
+    result.map_err(|error| Error::message(format!("{error}. The TV cannot run TizenForge apps")))?;
+    cleanup?;
+    Ok(expected())
 }
 
-fn uninstall(host: &dyn Host) -> Result<()> {
-    if !crate::install::pkgmgr_has(host, PACKAGE)? {
-        return Ok(());
-    }
-    if let Err(error) = crate::install::uninstall(host, PACKAGE) {
-        return Err(Error::message(format!("the removal of {PACKAGE} failed after the probe: {error}")));
-    }
-    if crate::install::pkgmgr_has(host, PACKAGE)? {
-        return Err(Error::message(format!("{PACKAGE} is still installed after the probe")));
-    }
-    Ok(())
-}
-
-fn random_token() -> Result<String> {
-    let mut bytes = [0u8; 16];
-    OsRng.try_fill_bytes(&mut bytes).map_err(|error| Error::message(format!("cannot make a probe token: {error}")))?;
-    Ok(hex::encode(bytes))
-}
-
-fn request_text(token: &str, libraries: &[(&str, &[&str])]) -> String {
-    let mut text = format!("{token}\n");
+fn request_text(libraries: &[(&str, &[&str])]) -> String {
+    let mut text = String::new();
     for (library, symbols) in libraries {
         text.push_str(library);
         for symbol in *symbols {
@@ -106,39 +52,6 @@ fn expected() -> ProbeResult {
     ProbeResult { libraries: CHECK_LIBRARIES.len() as u64 + 1, symbols }
 }
 
-fn wait_result(host: &dyn Host, token: &str, timeout: Duration, poll: Duration) -> Result<ProbeResult> {
-    let ok = format!("{SDK_TMP}/{RESULT_PREFIX}{token}.ok");
-    let failed = format!("{SDK_TMP}/{RESULT_PREFIX}{token}.failed");
-    let deadline = Instant::now() + timeout;
-    loop {
-        let found = host.exist_many(&[ok.clone(), failed.clone()])?;
-        if found[0] {
-            return Ok(expected());
-        }
-        if found[1] {
-            let detail = failure_detail(host, token);
-            return Err(Error::message(match detail {
-                Some(detail) => format!("the probe app failed on the TV: {detail}"),
-                None => "the probe app failed on the TV".into(),
-            }));
-        }
-        if Instant::now() >= deadline {
-            return Err(Error::message(format!(
-                "the probe app gave no answer within {} s. The TV cannot run TizenForge apps",
-                timeout.as_secs()
-            )));
-        }
-        std::thread::sleep(poll);
-    }
-}
-
-fn failure_detail(host: &dyn Host, token: &str) -> Option<String> {
-    let prefix = format!("{RESULT_PREFIX}{token}.why.");
-    let names = host.list(SDK_TMP).ok()?;
-    let name = names.iter().find_map(|name| name.strip_prefix(&prefix))?;
-    Some(name.replace('_', " ").trim().to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +59,8 @@ mod tests {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
+    const RESULT_PREFIX: &str = PROBE.prefix;
+    const REQUEST_NAME: &str = "tizenforge-probe.request";
     const TPK: &str = r#"<manifest xmlns="http://tizen.org/ns/packages" package="io.github.tizenforge.probe">
     <service-application appid="io.github.tizenforge.probe"/>
 </manifest>"#;
@@ -250,9 +165,9 @@ mod tests {
     }
 
     #[test]
-    fn a_probe_request_carries_the_token_and_the_libraries() {
-        let text = request_text("0123456789abcdef0123456789abcdef", &[("libc.so.6", &["getuid", "open"])]);
-        assert_eq!(text, "0123456789abcdef0123456789abcdef\nlibc.so.6 getuid open\n");
+    fn a_probe_request_carries_the_libraries() {
+        let text = request_text(&[("libc.so.6", &["getuid", "open"])]);
+        assert_eq!(text, "libc.so.6 getuid open\n");
         let expected = expected();
         assert_eq!(expected.libraries, CHECK_LIBRARIES.len() as u64 + 1);
         assert!(expected.symbols > 0);
@@ -293,14 +208,14 @@ mod tests {
             lists: RefCell::new(vec![format!("{RESULT_PREFIX}{token}.failed"), format!("{RESULT_PREFIX}{token}.why.libc.so.6_not_found")]),
             ..MockHost::default()
         };
-        let error = wait_result(&host, token, Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
+        let error = PROBE.wait(&host, token, Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
         assert!(error.contains("libc.so.6 not found"), "{error}");
     }
 
     #[test]
     fn a_probe_without_an_answer_times_out() {
         let host = MockHost::default();
-        let error = wait_result(&host, "0123456789abcdef0123456789abcdef", Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
+        let error = PROBE.wait(&host, "0123456789abcdef0123456789abcdef", Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
         assert!(error.contains("gave no answer"), "{error}");
     }
 }

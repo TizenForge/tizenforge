@@ -127,11 +127,21 @@
             service = true;
             nodisplay = true;
           };
+          teardown = loader.lib.nativeApp {
+            crate = ./teardown;
+            inherit platform;
+            prefix = "io.github.tizenforge";
+            id = "teardown";
+            name = "TizenForge Teardown";
+            service = true;
+            nodisplay = true;
+          };
           assets = pkgs.runCommand "tizenforge-assets" { } ''
             mkdir -p $out
             cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
             cp ${rootPackages.root-payload}/libtfloader.so $out/
             cp ${probe}/io.github.tizenforge.probe.tpk $out/probe.tpk
+            cp ${teardown}/io.github.tizenforge.teardown.tpk $out/teardown.tpk
             mkdir -p $out/sign
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/author.p12 $out/sign/
             cp ${loaderPackages.sign}/share/tizenforge-sign/certificates/distributor.p12 $out/sign/
@@ -156,6 +166,7 @@
             pkgs
             assets
             probe
+            teardown
             ;
           tizenforge = packageWith { };
           tizenforge-static = pkgs.callPackage ./static.nix {
@@ -177,6 +188,7 @@
           inherit (built)
             assets
             probe
+            teardown
             tizenforge
             tizenforge-static
             ;
@@ -197,6 +209,7 @@
             default = tizenforge;
             inherit
               probe
+              teardown
               tizenforge
               tizenforge-static
               tizenforge-clippy

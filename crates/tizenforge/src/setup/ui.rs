@@ -173,29 +173,25 @@ pub fn parse_key_selection(answer: &str, offered: &[std::path::PathBuf]) -> std:
     Ok(selected)
 }
 
-/// Asks for a selection of the offered packages, and adds the packages that the selection needs.
-pub fn select(offered: &[&Package], present: &[String]) -> Result<Vec<String>> {
+/// Asks for a selection of the offered packages.
+pub fn select(offered: &[&Package]) -> Result<Vec<String>> {
     println!();
-    println!("Setup can also install these optional packages:");
+    if let [package] = offered {
+        println!("Setup can also install {}: {}.", package.title, package.about);
+        let yes = super::yes_no(&format!("Install {}?", package.title), false)?;
+        return Ok(if yes { vec![package.name.clone()] } else { Vec::new() });
+    }
+    println!("Setup can also install:");
     for (index, package) in offered.iter().enumerate() {
         println!("  {}. {}: {}.", index + 1, package.title, package.about);
     }
-    println!("Type the numbers of the packages that you want, for example 1 2. Press Enter for none.");
-    let mut selected = loop {
+    println!("Type the numbers that you want, for example 1 2. Press Enter for none.");
+    loop {
         match parse_selection(&ask("Packages:")?, offered) {
-            Ok(selected) => break selected,
+            Ok(selected) => return Ok(selected),
             Err(text) => println!("{text}"),
         }
-    };
-    for package in offered.iter().filter(|package| selected.contains(&package.name)).collect::<Vec<_>>() {
-        if package.lacks(&selected) && package.lacks(present) {
-            println!("{} needs an SSH package, so setup also installs one.", package.title);
-            // A setup without root does not offer SSH (Root).
-            let root = offered.iter().any(|package| package.name == "ssh-root");
-            selected.push(if root { choose_ssh("setup --with")? } else { "ssh-user" }.into());
-        }
     }
-    Ok(selected)
 }
 
 #[cfg(test)]

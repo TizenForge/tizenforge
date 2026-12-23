@@ -1,6 +1,7 @@
 //! `tizenforge setup`: takes a TV with Developer Mode to a working TizenForge setup, and back.
 
 pub mod check;
+mod helper;
 pub mod manifest;
 pub mod probe;
 pub mod record;
@@ -29,7 +30,6 @@ const GUIDE: &str = "https://tizenforge.github.io/setup.html";
 const LIMITS: &str = "https://github.com/TizenForge/system#root-helpers";
 pub const SAMSUNG_HOME: &str = "com.samsung.tv.csfs";
 pub(super) const SSH_ROOT_ID: &str = "io.github.tizenforge.sshd.root";
-const SSH_USER_ID: &str = "io.github.tizenforge.sshd.user";
 pub(super) const ROOT_ID: &str = "io.github.tizenforge.root";
 pub(super) const PYTHON3_ID: &str = "io.github.tizenforge.sshd.tools.python3";
 /// Makes the check of one step fail, to test the failure path. Only for tests.
@@ -96,15 +96,32 @@ impl Step {
         }
     }
 
+    /// The pinned version of a package step.
+    fn release(&self) -> Option<String> {
+        match self {
+            Step::Package(package) => Some(package.version.clone()),
+            _ => None,
+        }
+    }
+
     fn title(&self) -> String {
         match self {
             Step::Info => "Read the model, the Tizen version and the firmware".into(),
             Step::Root => "Prepare TizenForge Root and SSH (Root)".into(),
-            Step::Package(package) => format!("Install {} {}", package.title, package.version),
+            Step::Package(package) => format!("Install {}", package.title),
             Step::Home => "Make the TizenForge Launcher the home screen".into(),
             Step::Keys(package) => format!("Copy the public keys to {}", package.title),
         }
     }
+}
+
+/// True when the step passed before. A package with another pinned version needs an update. An old record has no version.
+fn is_done(record: &Record, step: &Step) -> bool {
+    record.last(&step.id()).is_some_and(|entry| entry.state == State::Done) && !needs_update(record, step)
+}
+
+fn needs_update(record: &Record, step: &Step) -> bool {
+    record.last(&step.id()).is_some_and(|entry| entry.state == State::Done && entry.release.is_some() && entry.release != step.release())
 }
 
 fn package(name: &str) -> &'static Package {
@@ -119,25 +136,28 @@ fn plan(optional: &[String], keys: bool, root: bool) -> Vec<Step> {
     for package in packages().filter(|package| !package.optional) {
         steps.push(Step::Package(package));
     }
-    // The Home helper runs with Python 3, so every setup installs it, with root and without root.
-    steps.push(Step::Package(package("python3")));
+    let has = |name: &str| optional.iter().any(|selected| selected == name);
+    let mut tools: Vec<Step> =
+        packages().filter(|package| package.tool && (root || has("ssh-user") || has(&package.name))).map(Step::Package).collect();
     if root {
-        steps.push(Step::Home);
-    }
-    // Root commands use SSH (Root), so a setup with root always installs it.
-    if root && !optional.iter().any(|name| name == "ssh-root") {
+        // The Home helper runs with Python 3 over SSH (Root), so these two come before the Home step.
         steps.push(Step::Package(package("ssh-root")));
+        steps.append(&mut tools);
+        steps.push(Step::Home);
+        if keys && has("ssh-root") {
+            steps.push(Step::Keys(package("ssh-root")));
+        }
     }
-    for package in packages().filter(|package| package.optional && optional.contains(&package.name)) {
-        // Python 3 is installed above for every setup, so the optional list never adds it again.
-        if package.name == "python3" {
+    for package in packages().filter(|package| package.optional && !package.tool && has(&package.name)) {
+        if package.name == "ssh-root" {
             continue;
         }
         steps.push(Step::Package(package));
-        if package.ssh().is_some() && (keys || package.name == "ssh-user") {
+        if package.ssh().is_some() {
             steps.push(Step::Keys(package));
         }
     }
+    steps.append(&mut tools);
     steps
 }
 
@@ -294,7 +314,8 @@ impl Run<'_> {
 
     fn install(&mut self, package: &Package) -> Result<Option<Change>> {
         let installed = self.installed_version(&package.id)?;
-        if !self.root && installed.is_some() {
+        // Without root, setup cannot read the version on the TV, so the record tells whether the package is old.
+        if !self.root && installed.is_some() && !needs_update(&self.record, &Step::Package(manifest::find(&package.name)?)) {
             return Ok(None);
         }
         let release = self.options.sources.folder.is_none()
@@ -328,6 +349,7 @@ impl Run<'_> {
                     step: package.name.clone(),
                     state: State::Failed,
                     time: record::now(),
+                    release: None,
                     change: Some(change),
                     check: None,
                     error: None,
@@ -598,9 +620,8 @@ impl Run<'_> {
             Change::Keys { .. } => Ok(()),
         };
         if deferred && let Change::Package { id, .. } = &change {
-            if id == self.connection_id() {
-                let connection = if self.root { "root SSH" } else { "SSH (User)" };
-                println!("  - {} is removed last, because its removal ends the {connection} connection", package_name(id));
+            if id == SSH_ROOT_ID {
+                println!("  - {} is removed last, because its removal ends the root SSH connection", package_name(id));
             } else {
                 println!("  - {} is removed last, because the removal needs it", package_name(id));
             }
@@ -613,6 +634,7 @@ impl Run<'_> {
                     step: entry.step.clone(),
                     state: State::Reverted,
                     time: record::now(),
+                    release: None,
                     change: None,
                     check: Some("reverted".into()),
                     error: None,
@@ -640,10 +662,6 @@ impl Run<'_> {
     }
 
     /// The package that carries the SSH connection of the removal.
-    fn connection_id(&self) -> &'static str {
-        if self.root { SSH_ROOT_ID } else { SSH_USER_ID }
-    }
-
     /// True when the removal needs the package until the last check.
     fn is_last_package(&self, id: &str) -> bool {
         last_package(self.root, id)
@@ -656,20 +674,15 @@ impl Run<'_> {
     }
 
     fn uninstall_deferred(&mut self) -> Result<()> {
-        let connection = self.connection_id();
         let mut deferred = std::mem::take(&mut self.deferred);
-        let has_connection = deferred.iter().any(|id| id == connection);
-        deferred.retain(|id| id != connection);
+        let has_connection = deferred.iter().any(|id| id == SSH_ROOT_ID);
+        deferred.retain(|id| id != SSH_ROOT_ID);
         if has_connection {
-            deferred.push(connection.to_string());
+            deferred.push(SSH_ROOT_ID.to_string());
         }
         for id in deferred {
-            // These packages carry the SSH connection, so neither the removal nor its check can use it.
-            if id == connection || id == ROOT_ID {
-                self.uninstall_over_sdb(&id)?
-            } else {
-                self.uninstall(&id)?
-            }
+            // SSH (Root) ends with the root service, so neither the removal nor its check can use it.
+            self.uninstall_over_sdb(&id)?;
             self.close_change(&id)?;
         }
         Ok(())
@@ -684,6 +697,7 @@ impl Run<'_> {
             step,
             state: State::Reverted,
             time: record::now(),
+            release: None,
             change: None,
             check: Some("reverted".into()),
             error: None,
@@ -763,8 +777,8 @@ impl Run<'_> {
 }
 
 fn last_package(root: bool, id: &str) -> bool {
-    let connection = if root { SSH_ROOT_ID } else { SSH_USER_ID };
-    id == connection || id == PYTHON3_ID || (root && id == ROOT_ID)
+    // Without root, the removal uses only SDB.
+    root && [SSH_ROOT_ID, PYTHON3_ID, ROOT_ID].contains(&id)
 }
 
 fn package_name(id: &str) -> String {
@@ -960,19 +974,10 @@ fn select_optional(options: &Options, record: &Record, root: bool) -> Result<Vec
     if !interactive() || options.yes || resumes {
         return Ok(selected);
     }
-    let offered: Vec<&Package> = manifest()
-        .packages
-        .iter()
-        .filter(|package| {
-            package.optional
-                && !package.addon
-                && (root || !package.root)
-                && !selected.contains(&package.name)
-                && !(root && package.name == "ssh-root")
-        })
-        .collect();
+    let offered: Vec<&Package> =
+        manifest().packages.iter().filter(|package| package.ask && (root || !package.root) && !selected.contains(&package.name)).collect();
     if !offered.is_empty() {
-        let added = ui::select(&offered, &selected)?;
+        let added = ui::select(&offered)?;
         selected.extend(added);
     }
     Ok(selected)
@@ -995,8 +1000,7 @@ fn drop_root_tools(optional: &mut Option<Vec<String>>) -> Vec<&'static str> {
 
 /// The logins that get public keys in these steps. A step that is done needs no new keys.
 fn key_logins(steps: &[Step], record: &Record) -> Option<&'static str> {
-    let user =
-        steps.iter().any(|step| matches!(step, Step::Keys(_)) && record.last(&step.id()).is_none_or(|entry| entry.state != State::Done));
+    let user = steps.iter().any(|step| matches!(step, Step::Keys(_)) && !is_done(record, step));
     match (steps.contains(&Step::Root), user) {
         (true, true) => Some("root and user"),
         (true, false) => Some("root"),
@@ -1062,7 +1066,15 @@ impl Run<'_> {
     /// Does a step and its check, and records both. The outer error is a failure to write the record.
     fn attempt(&mut self, step: Step) -> Result<Result<String>> {
         let base = self.record.steps.len();
-        let entry = |change| StepRecord { step: step.id(), state: State::Failed, time: record::now(), change, check: None, error: None };
+        let entry = |change| StepRecord {
+            step: step.id(),
+            state: State::Failed,
+            time: record::now(),
+            release: None,
+            change,
+            check: None,
+            error: None,
+        };
         let outcome = match self.act(step) {
             Ok(change) => {
                 self.record.push(entry(change));
@@ -1080,6 +1092,7 @@ impl Run<'_> {
         match &outcome {
             Ok(check) => {
                 last.state = State::Done;
+                last.release = step.release();
                 last.check = Some(check.clone());
             }
             Err(error) => last.error = Some(error.to_string()),
@@ -1343,6 +1356,8 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
             Ended::RootReady(address) => address,
             Ended::Restart(address) => {
                 println!();
+                // TizenForge Root shows the restart on the TV too.
+                show_app(&Session::new(address.clone()), ROOT_ID, "io.github.tizenforge.root.ui");
                 println!("Restart the TV now. {RESTART_STEPS}");
                 if !interactive() {
                     println!("Then run the same command again to finish the setup.");
@@ -1476,14 +1491,12 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     if !continued {
         run.keys = select_keys(options, &steps, &run.record)?;
     }
-    let changes = steps.iter().any(|step| run.record.last(&step.id()).is_none_or(|entry| entry.state != State::Done));
+    let changes = steps.iter().any(|step| !is_done(&run.record, step));
     if changes && !continued && interactive() && !options.yes && !yes_no("Start now?", true)? {
         println!("Setup installed nothing. To start again, run `tizenforge setup`.");
         return Ok(Ended::Code(1));
     }
-    let package_work = steps
-        .iter()
-        .any(|step| matches!(step, Step::Package(_)) && run.record.last(&step.id()).is_none_or(|entry| entry.state != State::Done));
+    let package_work = steps.iter().any(|step| matches!(step, Step::Package(_)) && !is_done(&run.record, step));
     if package_work && !continued {
         println!();
         run_probe(&user)?;
@@ -1500,7 +1513,7 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
         // A step that is done and still passes its check needs no new action. A key file from the user is a new action.
         let new_keys = matches!(step, Step::Keys(_)) && options.ssh_keys.is_some();
         if !new_keys
-            && run.record.last(&step.id()).is_some_and(|entry| entry.state == State::Done)
+            && is_done(&run.record, &step)
             && let Ok(check) = run.check(step)
         {
             println!("  {} Done before, and it still works. {check}.", ui::success());
@@ -1523,6 +1536,10 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
         print_report_hint();
         return Ok(Ended::Code(1));
     }
+    if !run.root {
+        // With root, the check of the Home step opens the Launcher.
+        show_app(run.host, &package("launcher").id, &package("launcher").id);
+    }
     println!("{} TizenForge is ready. The setup took {}.", ui::success(), ui::duration(started.elapsed()));
     println!();
     println!("Next");
@@ -1530,6 +1547,18 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
         println!("  {line}");
     }
     Ok(Ended::Code(0))
+}
+
+/// Opens the app of a package on the TV for the user. Setup does not depend on it.
+fn show_app(host: &dyn Host, package: &str, app: &str) {
+    let name = package_name(package);
+    match host.sdb_service(&format!("appcmd:runapp:{app}"), 60) {
+        Ok(output) if output.contains("successfully launched") || output.contains("already running") => {
+            println!("  {} The TV shows {name}", ui::success());
+        }
+        Ok(output) => println!("  ! Open {name} on the TV: {}", output.trim()),
+        Err(error) => println!("  ! Open {name} on the TV: {error}"),
+    }
 }
 
 fn run_probe(host: &dyn Host) -> Result<()> {
@@ -1543,20 +1572,57 @@ fn run_probe(host: &dyn Host) -> Result<()> {
     Ok(())
 }
 
+/// Prints the steps. A preview has `sources` and names every step. Otherwise the packages that are done and the new
+/// development tools get one line each.
 fn print_plan(steps: &[Step], record: &Record, sources: Option<&Sources>) {
-    for (number, step) in steps.iter().enumerate() {
-        let state = match record.last(&step.id()).map(|entry| entry.state) {
+    for line in plan_lines(steps, record, sources) {
+        println!("  {line}");
+    }
+}
+
+fn plan_lines(steps: &[Step], record: &Record, sources: Option<&Sources>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut present = Vec::new();
+    let mut tools = Vec::new();
+    // The Info step changes nothing.
+    for step in steps.iter().filter(|step| **step != Step::Info) {
+        let state = record.last(&step.id()).map(|entry| entry.state);
+        if let (Step::Package(package), None) = (step, sources) {
+            if is_done(record, step) {
+                present.push(package.title.as_str());
+                continue;
+            }
+            if package.tool && state.is_none() {
+                if tools.is_empty() {
+                    lines.push(String::new());
+                    tools.push(lines.len() - 1);
+                }
+                let line = &mut lines[tools[0]];
+                line.push_str(if line.is_empty() { "- Install the development tools for SSH: " } else { ", " });
+                line.push_str(&package.name);
+                continue;
+            }
+        }
+        let state = match state {
             Some(State::Done) => " (done before; setup checks it again)",
             Some(State::Failed) => " (failed before)",
             Some(State::Accepted) => " (failed before, and you continued)",
             Some(State::Reverted) => " (reverted before)",
             None => "",
         };
-        println!("  {}. {}{state}", number + 1, step.title());
+        lines.push(match step {
+            Step::Package(package) if needs_update(record, step) => format!("- Update {} to {}", package.title, package.version),
+            Step::Package(package) if sources.is_some() => format!("- {} {}{state}", step.title(), package.version),
+            _ => format!("- {}{state}", step.title()),
+        });
         if let (Step::Package(package), Some(sources)) = (step, sources) {
-            println!("     from {}", sources.describe(&manifest().owner, package));
+            lines.push(format!("    from {}", sources.describe(&manifest().owner, package)));
         }
     }
+    if !present.is_empty() {
+        lines.push(format!("Already on the TV, and setup checks it again: {}", present.join(", ")));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -1564,23 +1630,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_connection_and_python3_packages_go_last() {
+    fn the_packages_of_the_root_connection_go_last() {
         assert!(last_package(true, SSH_ROOT_ID));
-        assert!(last_package(false, SSH_USER_ID));
+        assert!(!last_package(false, "io.github.tizenforge.sshd.user"), "without root, the removal uses only SDB");
         assert!(last_package(true, PYTHON3_ID));
         assert!(last_package(true, ROOT_ID), "SSH (Root) needs the root service");
-        assert!(!last_package(true, SSH_USER_ID));
+        assert!(!last_package(true, "io.github.tizenforge.sshd.user"));
         assert!(!last_package(false, SSH_ROOT_ID));
     }
 
     #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
         let ids: Vec<String> = plan(&[], false, true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["root", "system", "system-root", "launcher", "python3", "home", "ssh-root"]);
+        let core = ["root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "home"];
+        assert_eq!(ids, core);
         let ids: Vec<String> = plan(&["ssh-root".into(), "firewall".into()], true, true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["root", "system", "system-root", "launcher", "python3", "home", "firewall", "ssh-root", "ssh-root-keys"]);
+        assert_eq!(ids, [&core[..], &["ssh-root-keys", "firewall"]].concat());
         let ids: Vec<String> = plan(&["python3".into(), "ssh-root".into()], false, true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["root", "system", "system-root", "launcher", "python3", "home", "ssh-root"]);
+        assert_eq!(ids, core);
     }
 
     #[test]
@@ -1605,11 +1672,38 @@ mod tests {
     }
 
     #[test]
+    fn setup_asks_only_about_ssh_user_and_firewall() {
+        let asked: Vec<&str> = manifest().packages.iter().filter(|package| package.ask).map(|package| package.name.as_str()).collect();
+        assert_eq!(asked, ["firewall", "ssh-user"]);
+    }
+
+    #[test]
+    fn the_plan_groups_the_tools_and_the_present_packages() {
+        let mut record = Record::default();
+        record.push(done("system"));
+        record.push(done("launcher"));
+        let steps = plan(&["ssh-user".into()], false, false);
+        assert_eq!(
+            plan_lines(&steps, &record, None),
+            [
+                "- Install TizenForge SSH (User)",
+                "- Copy the public keys to TizenForge SSH (User)",
+                "- Install the development tools for SSH: python3, strace",
+                "Already on the TV, and setup checks it again: TizenForge System, TizenForge Launcher",
+            ]
+        );
+        let preview = plan_lines(&steps, &record, Some(&Sources::default()));
+        assert_eq!(preview.iter().filter(|line| line.starts_with("- ")).count(), steps.len());
+    }
+
+    #[test]
     fn the_plan_copies_keys_to_ssh_user() {
         let ids: Vec<String> = plan(&["ssh-user".into()], false, false).iter().map(Step::id).collect();
-        assert_eq!(ids, ["system", "launcher", "python3", "ssh-user", "ssh-user-keys"]);
+        assert_eq!(ids, ["system", "launcher", "ssh-user", "ssh-user-keys", "python3", "strace"]);
+        let ids: Vec<String> = plan(&[], false, false).iter().map(Step::id).collect();
+        assert_eq!(ids, ["system", "launcher"], "the tools run only in an SSH session");
         let ids: Vec<String> = plan(&["ssh-user".into()], true, true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["root", "system", "system-root", "launcher", "python3", "home", "ssh-root", "ssh-user", "ssh-user-keys"]);
+        assert_eq!(ids[7..], ["home", "ssh-user", "ssh-user-keys"]);
     }
 
     #[test]
@@ -1666,7 +1760,20 @@ mod tests {
     }
 
     fn done(step: &str) -> StepRecord {
-        StepRecord { step: step.into(), state: State::Done, time: 1, change: None, check: None, error: None }
+        StepRecord { step: step.into(), state: State::Done, time: 1, release: None, change: None, check: None, error: None }
+    }
+
+    #[test]
+    fn a_new_pinned_version_updates_a_package_that_is_done() {
+        let step = Step::Package(package("launcher"));
+        let mut record = Record::default();
+        record.push(StepRecord { release: step.release(), ..done("launcher") });
+        assert!(is_done(&record, &step) && !needs_update(&record, &step));
+        record.push(StepRecord { release: Some("0.0.1".into()), ..done("launcher") });
+        assert!(!is_done(&record, &step) && needs_update(&record, &step));
+        assert_eq!(plan_lines(&[step], &record, None), ["- Update TizenForge Launcher to 0.2.0"]);
+        record.push(done("launcher"));
+        assert!(is_done(&record, &step), "a record of an older tizenforge has no version");
     }
 
     #[test]
@@ -1749,7 +1856,7 @@ mod tests {
     #[test]
     fn the_first_root_run_has_no_home_step_before_root() {
         let ids: Vec<String> = bootstrap_steps().iter().map(Step::id).collect();
-        assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "python3", "ssh-root", "root"]);
+        assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "root"]);
         assert!(!ids.iter().any(|id| id == "home"), "{ids:?}");
     }
 

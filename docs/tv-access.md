@@ -42,8 +42,8 @@ The table below gives the access that each command uses. Without root, tizenforg
 | `check` | SDB and Root | Without `--root`, tizenforge checks the SDB services and installer. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
 | `report` | SDB | `--root` adds the logs. |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
-| `setup` | Root, SDB or SSH (User) | A setup without root can install packages over SDB. Teardown resets the boot Home keys over SSH (User). Steps that read TV files need SSH (Root). |
-| `teardown` | Root, SDB or SSH (User) | It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) to reset the boot Home keys. A full teardown or `--all` needs SSH (Root). |
+| `setup` | Root, SDB or SSH (User) | A setup without root installs packages over SDB and copies the keys to SSH (User). Steps that read TV files need SSH (Root). |
+| `teardown` | Root or SDB | It uses SSH (Root) when it works. For a setup without root, it installs the Teardown app over SDB, and this app resets the boot Home keys. A full teardown or `--all` needs SSH (Root). |
 | `exec`, `push`, `pull` | Root | tizenforge uses SSH (Root). `push` writes as root with the requested mode. |
 | `vconf` | Root | tizenforge reads and writes vconf keys through SSH (Root). |
 | `screenshot`, `key`, `log` | Root | tizenforge reads the screen and the logs, and writes the key events, through SSH (Root). |

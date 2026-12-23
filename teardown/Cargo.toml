@@ -1,0 +1,26 @@
+[package]
+name = "tizenforge-teardown"
+description = "App that restores Samsung Home during a teardown without root"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "tizenforge_teardown"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+tizenforge-app = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-packages = { git = "https://github.com/TizenForge/platform.git" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]

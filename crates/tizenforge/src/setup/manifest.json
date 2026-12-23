@@ -44,6 +44,7 @@
       "repo": "firewall",
       "version": "0.2.0",
       "optional": true,
+      "ask": true,
       "about": "only the apps that you allow get network access"
     },
     {
@@ -54,7 +55,8 @@
       "attr": "user",
       "version": "0.2.0",
       "optional": true,
-      "about": "shell and file access from your PC without root, on port 2222"
+      "ask": true,
+      "about": "shell and file access from your PC for development, without root, on port 2222"
     },
     {
       "name": "ssh-root",
@@ -75,6 +77,7 @@
       "attr": "python3",
       "version": "0.2.0",
       "optional": true,
+      "tool": true,
       "requires": [
         "ssh-user",
         "ssh-root"
@@ -89,6 +92,7 @@
       "attr": "strace",
       "version": "0.2.0",
       "optional": true,
+      "tool": true,
       "requires": [
         "ssh-user",
         "ssh-root"
@@ -104,7 +108,6 @@
       "attr": "hdmi",
       "version": "0.1.0",
       "optional": true,
-      "addon": true,
       "about": "DTS from an HDMI input to an eARC receiver; not tested with a receiver"
     },
     {
@@ -116,7 +119,6 @@
       "attr": "usb-ethernet",
       "version": "0.1.0",
       "optional": true,
-      "addon": true,
       "about": "a USB network adapter as the wired connection; not tested with an adapter"
     },
     {

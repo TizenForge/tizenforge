@@ -26,32 +26,36 @@ Without an address, tizenforge uses `TV_HOST`, then the address that setup saved
 
 Setup has three parts:
 
-1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root`). The first run installs the root packages over SDB and sets Startup as the boot Home app. Then you must restart the TV once. In a terminal, setup waits for the restart and continues by itself; without a terminal, it ends before the restart and you run the same command again. After the restart, setup finishes root setup. It copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix, and you can try again or type another address. See [Connection problems](#connection-problems).
+1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root`). The first run installs the root packages over SDB and sets Startup as the boot Home app. Then you must restart the TV once, and setup opens TizenForge Root on the TV, which also asks for the restart. In a terminal, setup waits for the restart and continues by itself; without a terminal, it ends before the restart and you run the same command again. After the restart, setup finishes root setup. It copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix, and you can try again or type another address. See [Connection problems](#connection-problems).
    Before it uses root, setup does the SDB checks of `tizenforge check`: the SDB services and the installer. It installs nothing. Before the package steps, setup installs a small probe app through SDB and starts it. The probe app loads the system libraries and functions of TizenForge apps in the owner context. Setup removes the probe app again. If the probe app fails, setup stops before it installs any TizenForge package. When SSH (Root) works, `tizenforge check --root` tests the full list over SSH. An unknown firmware, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
-2. It asks for the optional packages. Then it shows all steps and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
+2. It asks for the optional packages and for the public keys. Then it shows the steps and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
 3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
 
-The third part has these steps, in this order:
+With root, the third part has these steps, in this order:
 
 1. `root`, `system`, `system-root`, `launcher`: install TizenForge Root, TizenForge System, its root helpers and Launcher. System also works without `system-root`, with [these limits](https://github.com/TizenForge/system#root-helpers).
-2. `python3`: install Python 3 from TizenForge SSH, because the Home helper needs it.
+2. `ssh-root`, `python3`, `strace`: install SSH (Root) and the development tools. tizenforge uses SSH (Root) for root commands, and the Home helper needs Python 3.
 3. `home`: make Startup the Home app. Startup opens the Launcher.
-4. The optional packages that you select: `firewall`, `ssh-user`, `ssh-root`, `python3`, `strace` and `atl`. A setup with root also installs `ssh-root` when you do not select it.
+4. The optional packages that you select.
 
-For the optional packages, type their numbers or names, for example `2 5`. When a package needs TizenForge SSH, setup asks which of the two SSH packages it adds. `--with firewall,ssh-root` selects packages without a question, and `--with none` selects no more packages. With `--with`, also name the SSH package that a tool needs, for example `--with ssh-user,strace`.
+The plan shows the packages that are already on the TV in one line. `--dry-run` shows each step.
 
-To add packages later, run `tizenforge setup` again, or for example `tizenforge setup --with atl`. The packages of the earlier setup stay selected.
+Setup asks about these packages:
 
-These are the optional packages:
+- `firewall` is TizenForge Firewall. Only the apps that you allow get network access. It needs root.
+- `ssh-user` is SSH (User), an SSH server with SFTP on port 2222, for development. Its shells run as `owner`, without root. `tizenforge install ssh-user` also installs it.
 
-- `firewall` is TizenForge Firewall. Only the apps that you allow get network access.
-- `ssh-user` is SSH (User), an SSH server with SFTP on port 2222. Its shells run as `owner`, without root. `tizenforge install ssh-user` also installs it on a TV without root.
-- `ssh-root` is SSH (Root), the same server on port 22. Its shells run as `root` and have full control of the TV. A setup with root always installs it, because tizenforge uses it for root commands.
-  - Setup copies the public keys in `~/.ssh` (`id_ed25519.pub`, `id_ecdsa.pub`, `id_rsa.pub`) to SSH (Root) and SSH (User). In a terminal setup lists the keys and asks for their numbers, for example `1 2`. Press Enter for all keys. When no key exists, setup shows the `ssh-keygen` command and offers to create a key. Then run `tizenforge ssh --root` or `tizenforge ssh --user`.
-  - For a script, `--ssh-key FILE` selects a public key file and adds the step `ssh-user-keys` or `ssh-root-keys`. It needs no question.
-- `python3` adds Python 3 with pip to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
-- `strace` adds strace to TizenForge SSH. It needs `ssh-user` or `ssh-root`.
-- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` also installs it when necessary.
+Type their numbers or names, for example `1 2`. For a script, `--with firewall,ssh-user` selects packages without a question, and `--with none` selects no more packages. `--with` also accepts the packages that setup does not ask about:
+
+- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` installs it when it is missing, so setup does not ask about it.
+- `python3` and `strace` are the development tools for SSH sessions. Setup installs them with each SSH package. To remove one, run for example `tizenforge uninstall strace`.
+- `ssh-root` is SSH (Root), the SSH server on port 22. Its shells run as `root` and have full control of the TV. A setup with root always installs it.
+
+To add packages later, run `tizenforge setup` again, or for example `tizenforge setup --with firewall`. The packages of the earlier setup stay selected.
+
+Setup copies the public keys in `~/.ssh` (`id_ed25519.pub`, `id_ecdsa.pub`, `id_rsa.pub`) to SSH (Root) and SSH (User). In a terminal, it lists the keys before the first step and asks for their numbers, for example `1 2`. Press Enter for all keys. When no key exists, setup shows the `ssh-keygen` command and offers to create a key. For a script, `--ssh-key FILE` selects a public key file without a question. After setup, run `tizenforge ssh --root` or `tizenforge ssh --user`.
+
+A new SSH package has a new host key. When setup installs an SSH package, it removes the old host key of the TV from `~/.ssh/known_hosts`. When the host key is different at a later connection, tizenforge asks in a terminal before it removes the old key.
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
@@ -63,13 +67,13 @@ Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their 
 tizenforge setup --no-root
 ```
 
-This setup never uses root. It installs System and Launcher and offers only the tools that need no root, for example `ssh-user` and `atl`. It does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup. System can redirect the Home key to another app without root, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change). No TV test of this setup exists yet.
+This setup never uses root. It installs System and Launcher, and it asks only about `ssh-user`. SSH (User) brings the development tools `python3` and `strace`. Setup does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup, and setup opens the Launcher at the end. System can redirect the Home key to another app without root, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change).
 
 - When a normal setup cannot get root, it offers `c` to continue without root. A script must give `--no-root`.
 - Startup starts the services. The TV itself does not start them at boot.
 - Run `tizenforge setup` with root to make Startup the Home app.
 - `--ssh-key FILE` works without root for SSH (User). Setup stages the key in the SDK folder and starts the SSH (User) service.
-- The setup record keeps this choice, so `tizenforge teardown` also works without root. Without root, the teardown resets the boot Home keys over SSH (User), so it needs the `ssh-user` package and your SSH key. Only root can change another Home key target.
+- The setup record keeps this choice, so `tizenforge teardown` also works without root and without SSH.
 - A later `tizenforge setup` with root adds `system-root` and changes the Home app.
 
 ## See the state of the TV
@@ -99,7 +103,7 @@ Without a terminal, setup stops. `--on-failure continue`, `--on-failure stop` an
 
 ## The record
 
-Setup records each step and each change in `~/.local/state/tizenforge/setup/<address>.json`. `XDG_STATE_HOME` changes the folder. The record has the versions that were installed before setup, the Home app before setup and the cold boot setting. A second run reads the record. It checks the steps that are done again and continues at the first step that is not done. If the record belongs to another TV, setup stops.
+Setup records each step and each change in `~/.local/state/tizenforge/setup/<address>.json`. `XDG_STATE_HOME` changes the folder. The record has the versions that were installed before setup and the Home app before setup. A second run reads the record. It checks the steps that are done again and continues at the first step that is not done. If the record belongs to another TV, setup stops.
 
 ## Remove TizenForge
 
@@ -109,13 +113,13 @@ tizenforge teardown
 tizenforge teardown --all
 ```
 
-`tizenforge teardown` removes TizenForge from the TV and restores Samsung Home. It uses SSH (Root) when it works. For a setup without root, it uses SSH (User) and the Home helper. It fails early when neither works. Restart the TV after the teardown.
+`tizenforge teardown` removes TizenForge from the TV and restores Samsung Home. It uses SSH (Root) when it works. For a setup without root, it uses SDB and the Teardown app. Restart the TV after the teardown.
 
 With a setup record, the teardown restores the state before setup:
 
 - It uninstalls each package that setup installed. A package that was installed before setup stays installed.
-- It restores the Home app from before setup when that app is installed, and makes Samsung Home the Home app otherwise. It sets the cold boot setting from before setup back.
-- Without root, it resets the boot Home keys over SSH (User). It needs the `ssh-user` package and your SSH key. It fails before it removes a package when the Home key opens another app and only root can change it.
+- It restores the Home app from before setup when that app is installed, and makes Samsung Home the Home app otherwise. The TV then starts with this app. For Samsung Home, the teardown uses the default start values of the TV and not the values from before setup.
+- Without root, it installs TizenForge Teardown, a small app that runs as `owner`. The app makes Samsung Home the start app again and deletes the files of tizenforge on the TV. The teardown removes the app at the end. It stops before it removes a package when the Home key opens another app, because only root can change that.
 
 Without a setup record, it removes all TizenForge packages and their changes. `--all` also removes TizenForge packages that existed before setup. It is the full removal, also when the setup record exists.
 
@@ -125,13 +129,13 @@ It asks before it starts, because the removal deletes the data of the apps, for 
 
 With root, the teardown does these steps:
 
-1. It restores the Home app. This also sets the automatic start of Smart Hub back.
+1. It restores the Home app and makes it the start app of the TV.
 2. It waits until TizenForge System (Root) gives the remote controls back to the TV.
 3. It uninstalls the TizenForge packages: the Android apps if you agree, the optional packages, the ATL runtime, the Launcher, System (Root) and System. This also stops the services of System, the keys service and TizenForge SSH.
 4. It deletes the firewall chain `TF_FIREWALL` and its rules for IPv4 and IPv6. The option `wifi waits` of the firewall sets `AutoConnect=false` in saved WiFi profiles and names them in `/var/lib/connman/tizenforge-firewall.wifi`. When that list exists, the teardown sets `AutoConnect=true` again in these profiles and deletes the list. It does this also when the firewall was removed from the TV menu before the teardown.
 5. It stops the TizenForge processes that remain.
 6. It deletes the staging folders of tizenforge on the TV, and `/opt/usr/tizenforge` when System is removed. That folder holds the package signing keys that `install-keys.sh` of System put on the TV. Run `install-keys.sh` again after a new setup.
-7. It restores the vendor boot script of TizenForge Root before it removes the root package. It removes SSH (Root) last so that the connection ends with the teardown.
+7. It restores the vendor boot script of TizenForge Root before it removes the root package. It removes Python 3, Root and SSH (Root) last, because the teardown needs them. When a step fails, they stay for the next teardown.
 
 The preview has the groups removed, restored and kept, and the Android apps. `--dry-run` also names the files that go. When the TV has no TizenForge package, the teardown says so and ends.
 

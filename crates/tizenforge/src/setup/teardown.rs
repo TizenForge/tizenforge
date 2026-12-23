@@ -1,5 +1,6 @@
 //! `tizenforge teardown` removes TizenForge from a TV. With a setup record it restores the state before setup.
 
+use super::helper::{Helper, POLL_INTERVAL, TIMEOUT};
 use super::manifest::{Package, manifest};
 use super::record::{Change, Record};
 use super::source::Sources;
@@ -11,10 +12,12 @@ use crate::error::{Error, Result};
 use crate::home::home_control;
 use crate::install::{CHAIN, WIFI_LIST, firewall_script, release_wifi_script, sql_literal};
 use crate::paths::{HARDENING, HOME_HELPER_DIR, PARSER_DB, ROOT_HELPER_DIR, ROOT_STATUS, SDK_TMP};
-use crate::session::{Host, Session, UserSession, quote as q};
+use crate::session::{Host, Session, quote as q};
 use serde_json::Value;
 
 const PREFIX: &str = "io.github.tizenforge.";
+/// Without root there is no shell, so this app restores Samsung Home and deletes the files of tizenforge.
+const TEARDOWN: Helper = Helper { id: "io.github.tizenforge.teardown", title: "the Teardown app", prefix: "tizenforge-teardown." };
 const ROOT_SERVICE: &str = "libtizenforge_root_service.so";
 const FIREWALL_ID: &str = "io.github.tizenforge.firewall";
 /// A comma list of package IDs that the teardown keeps, for tests on a TV that other work uses.
@@ -297,10 +300,7 @@ fn finish(
         println!();
     }
     if problems.is_empty() {
-        let path = super::record::path(address);
-        if path.exists() {
-            std::fs::remove_file(&path)?;
-        }
+        forget(address)?;
         let home = home.map_or("The Home app did not change".to_string(), |home| format!("The Home button opens {}", package_name(home)));
         println!("{} The teardown is complete. {home}.", ui::success());
         println!("Restart the TV to end the last services. {}", super::RESTART_STEPS);
@@ -343,8 +343,6 @@ pub fn teardown(address: String, all: bool, dry_run: bool, yes: bool, apps: bool
     if root_session.has_root()? {
         return teardown_with_root(address, record, open, all, dry_run, yes, apps);
     }
-    let user = UserSession::new(address.clone());
-    let has_user = user.has_user().map_err(|error| Error::message(format!("cannot check SSH (User) on {address}: {error}")))?;
     let needs_root = all
         || !record.no_root
         || open.is_empty()
@@ -353,29 +351,36 @@ pub fn teardown(address: String, all: bool, dry_run: bool, yes: bool, apps: bool
             Some(Change::Package { id, .. }) => manifest().packages.iter().any(|package| &package.id == id && package.root),
             _ => false,
         });
-    if needs_root || !has_user {
+    if needs_root {
         let found = installed_over_sdb(&address)?;
         if found.is_empty() {
             println!("TizenForge is not installed on the TV at {address}. There is nothing to remove.");
+            if !dry_run {
+                forget(&address)?;
+            }
             return Ok(0);
         }
-        return Err(Error::message(no_access(&found, needs_root)));
+        return Err(Error::message(no_access(&found)));
     }
-    teardown_without_root(address, &user, record, open, dry_run, yes, apps)
+    teardown_without_root(address, record, open, dry_run, yes, apps)
 }
 
-/// The error of a teardown that has no login with enough access.
-fn no_access(found: &[&Package], needs_root: bool) -> String {
-    let login = if needs_root { "SSH (Root)" } else { "SSH (User)" };
-    let names: Vec<&str> = found.iter().map(|package| package.title.as_str()).collect();
-    let mut text = format!("the teardown needs {login}, which does not log in. Nothing changed.\nOn the TV: {}", names.join(", "));
-    if needs_root {
-        text.push_str("\nIf you set up root on this TV, restart the TV and check your SSH key. To repair root:\n  tizenforge setup");
-        text.push_str("\nWithout root, remove one tool at a time:\n  tizenforge uninstall <tool>");
-    } else {
-        text.push_str("\nOpen SSH (User) on the TV and check your SSH key. To repair it:\n  tizenforge setup --no-root --with ssh-user");
+/// Deletes the setup record of the TV.
+fn forget(address: &str) -> Result<()> {
+    let path = super::record::path(address);
+    if path.exists() {
+        std::fs::remove_file(&path)?;
     }
-    text
+    Ok(())
+}
+
+/// The error of a teardown that needs root and cannot log in.
+fn no_access(found: &[&Package]) -> String {
+    let names: Vec<&str> = found.iter().map(|package| package.title.as_str()).collect();
+    format!(
+        "the teardown needs SSH (Root), which does not log in. Nothing changed.\nOn the TV: {}\nIf you set up root on this TV, restart the TV and check your SSH key. To repair root:\n  tizenforge setup\nWithout root, remove one tool at a time:\n  tizenforge uninstall <tool>",
+        names.join(", ")
+    )
 }
 
 fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bool, dry_run: bool, yes: bool, apps: bool) -> Result<i32> {
@@ -589,7 +594,7 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     if !firewall_kept && !existing(&session, &[q(WIFI_LIST)])?.is_empty() {
         problems.push(format!("{WIFI_LIST} remains, so some WiFi profiles do not connect at start"));
     }
-    for folder in existing(&session, &leftovers(&keep_ids))? {
+    for folder in existing(&session, &checked_leftovers(&keep_ids))? {
         problems.push(format!("{folder} remains"));
     }
     if restore_boot_script && problems.is_empty() {
@@ -601,15 +606,8 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
     finish(&address, check_home.then_some(target_home.as_str()), &expected_left, runtime_left, &still, &problems)
 }
 
-fn teardown_without_root(
-    address: String,
-    user: &UserSession,
-    mut record: Record,
-    open: Vec<usize>,
-    dry_run: bool,
-    yes: bool,
-    apps: bool,
-) -> Result<i32> {
+fn teardown_without_root(address: String, mut record: Record, open: Vec<usize>, dry_run: bool, yes: bool, apps: bool) -> Result<i32> {
+    let user = &Session::new(address.clone());
     let keep = kept();
     let wrappers: Vec<String> = crate::apk::wrappers(user)?.into_iter().filter(|id| !keep.contains(id)).collect();
     let (setup_installed, kept_before) = record_packages(&record, &open);
@@ -660,24 +658,12 @@ fn teardown_without_root(
     };
     let mut problems = Vec::new();
 
-    match home_control(user, &["get"]) {
-        Ok(state) => {
-            let current = state.get("home").and_then(Value::as_str).unwrap_or("");
-            if current != SAMSUNG_HOME {
-                return Err(Error::message(format!(
-                    "the Home key opens {current}, and only root can change it. Teardown removed no package. Run `tizenforge teardown` with SSH (Root)"
-                )));
-            }
-            if !boots_to(&state, SAMSUNG_HOME) {
-                home_control(user, &["set-boot", SAMSUNG_HOME])
-                    .map_err(|error| Error::message(format!("the change of the boot Home keys failed: {error}")))?;
-                println!("  {} The TV boots to Samsung Home", ui::success());
-            }
-        }
-        Err(error) => {
-            return Err(Error::message(format!("the Home app check failed: {error}. Teardown removed no package")));
-        }
+    TEARDOWN.install(user, &crate::session::asset("teardown.tpk")?)?;
+    if let Err(error) = TEARDOWN.ask(user, "restore\n", TIMEOUT, POLL_INTERVAL) {
+        TEARDOWN.uninstall(user)?;
+        return Err(Error::message(format!("{error}. Teardown removed no package")));
     }
+    println!("  {} The TV starts with Samsung Home", ui::success());
 
     if remove_wrappers {
         let pairs: Vec<(String, String)> = wrappers.iter().map(|id| (id.clone(), String::new())).collect();
@@ -691,19 +677,6 @@ fn teardown_without_root(
         problems.push(format!("the undo of setup failed: {error}"));
     }
 
-    match home_control(user, &["get"]) {
-        Ok(state) => {
-            let current = state.get("home").and_then(Value::as_str).unwrap_or("");
-            if current != SAMSUNG_HOME {
-                problems.push(format!("the Home app is {current}, not {SAMSUNG_HOME}"));
-            } else if !boots_to(&state, SAMSUNG_HOME) {
-                let boot = state.get("home_appid").and_then(Value::as_str).unwrap_or("");
-                problems.push(format!("the TV boot keys select {boot}, not {SAMSUNG_HOME}"));
-            }
-        }
-        Err(error) => problems.push(format!("the Home app check failed: {error}")),
-    }
-
     let expected_left: Vec<String> = if remove_wrappers { Vec::new() } else { wrappers.clone() };
     let mut planned: Vec<String> = setup_installed.clone();
     if remove_wrappers {
@@ -711,7 +684,7 @@ fn teardown_without_root(
     }
     let mut remaining = Vec::new();
     for package in &manifest().packages {
-        if run.deferred.contains(&package.id) || keep.contains(&package.id) {
+        if keep.contains(&package.id) {
             continue;
         }
         match run.installed_version(&package.id) {
@@ -740,18 +713,38 @@ fn teardown_without_root(
     }
     keep_ids.extend(remaining.iter().cloned());
 
-    let owner_patterns: Vec<String> =
-        leftovers(&keep_ids).into_iter().filter(|path| path.starts_with("/home/owner/") || path.starts_with("/tmp/")).collect();
-    if !owner_patterns.is_empty() {
-        if let Err(error) = user.run(&format!("rm -rf {}; true", owner_patterns.join(" ")), 60, false) {
-            problems.push(format!("cannot remove the TizenForge folders: {error}"));
-        }
-        for folder in existing(user, &owner_patterns)? {
-            problems.push(format!("{folder} remains"));
+    if let Err(error) = clean(user) {
+        problems.push(error.to_string());
+    }
+    if let Err(error) = TEARDOWN.uninstall(user) {
+        problems.push(error.to_string());
+    }
+    finish(&address, Some(SAMSUNG_HOME), &expected_left, keep_ids.contains(&runtime), &remaining, &problems)
+}
+
+/// The leftovers that must be gone before the last step. The root service writes its status file until that step stops it.
+fn checked_leftovers(keep: &[String]) -> Vec<String> {
+    leftovers(keep).into_iter().filter(|path| path != ROOT_STATUS).collect()
+}
+
+/// Checks the start app again and deletes the files of tizenforge in the staging folder.
+fn clean(user: &dyn Host) -> Result<()> {
+    let token = TEARDOWN.ask(user, "clean\n", TIMEOUT, POLL_INTERVAL)?;
+    // The app deletes its answer after this file tells that the PC read it.
+    user.push_to_sdk_tmp(b"", &format!("{SDK_TMP}/{}{token}.read", TEARDOWN.prefix), 0o644)?;
+    let mut left = Vec::new();
+    for _ in 0..20 {
+        std::thread::sleep(POLL_INTERVAL);
+        left = staged(&user.list(SDK_TMP)?);
+        if left.is_empty() {
+            return Ok(());
         }
     }
-    remove_last(&mut run, &mut problems);
-    finish(&address, Some(SAMSUNG_HOME), &expected_left, keep_ids.contains(&runtime), &remaining, &problems)
+    Err(Error::message(format!("these files remain in {SDK_TMP}: {}", left.join(", "))))
+}
+
+fn staged(names: &[String]) -> Vec<String> {
+    names.iter().filter(|name| name.starts_with("tizenforge-") || name.starts_with(".tizenforge-")).cloned().collect()
 }
 
 #[cfg(test)]
@@ -760,7 +753,7 @@ mod tests {
     use crate::setup::record::{State, StepRecord};
 
     fn entry(step: &str, change: Change) -> StepRecord {
-        StepRecord { step: step.into(), state: State::Done, time: 1, change: Some(change), check: None, error: None }
+        StepRecord { step: step.into(), state: State::Done, time: 1, release: None, change: Some(change), check: None, error: None }
     }
 
     #[test]
@@ -839,12 +832,17 @@ mod tests {
     #[test]
     fn a_teardown_without_access_names_the_tools_and_the_repair() {
         let launcher = super::super::manifest::find("launcher").unwrap();
-        let root = no_access(&[launcher], true);
+        let root = no_access(&[launcher]);
         assert!(
             root.contains("SSH (Root)") && root.contains("TizenForge Launcher") && root.contains("tizenforge uninstall <tool>"),
             "{root}"
         );
-        assert!(no_access(&[launcher], false).contains("setup --no-root --with ssh-user"));
+    }
+
+    #[test]
+    fn only_the_staged_files_of_tizenforge_count() {
+        let names = ["tizenforge-teardown.ab.ok", ".tizenforge-push.1", "device_id", "on-demand"].map(String::from);
+        assert_eq!(staged(&names), ["tizenforge-teardown.ab.ok", ".tizenforge-push.1"]);
     }
 
     #[test]
@@ -884,6 +882,7 @@ mod tests {
     fn the_root_service_stops_and_its_status_goes_with_root() {
         assert!(leftovers(&[]).contains(&"/opt/usr/home/owner/share/tizenforge-root.status".to_string()));
         assert!(!leftovers(&[format!("{PREFIX}root")]).contains(&"/opt/usr/home/owner/share/tizenforge-root.status".to_string()));
+        assert!(!checked_leftovers(&[]).contains(&ROOT_STATUS.to_string()), "the last step removes it");
         let script = stop_root_service_script();
         assert!(script.contains("libtizenforge_root_service.so") && script.contains("kill"), "{script}");
         let end = end_root_service_script();

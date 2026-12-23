@@ -45,6 +45,9 @@ pub struct StepRecord {
     pub state: State,
     /// Unix seconds.
     pub time: u64,
+    /// The pinned version of a package that this step installed or found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,7 +159,7 @@ mod tests {
     use super::*;
 
     fn entry(step: &str, state: State, change: Option<Change>) -> StepRecord {
-        StepRecord { step: step.into(), state, time: 1, change, check: None, error: None }
+        StepRecord { step: step.into(), state, time: 1, release: None, change, check: None, error: None }
     }
 
     fn package(id: &str) -> Option<Change> {

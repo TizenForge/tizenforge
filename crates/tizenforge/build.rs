@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-const FILES: &[&str] = &["TizenForge.Loader.dll", "libtfloader.so", "probe.tpk", "sign/author.p12", "sign/distributor.p12"];
+const FILES: &[&str] = &["TizenForge.Loader.dll", "libtfloader.so", "probe.tpk", "teardown.tpk", "sign/author.p12", "sign/distributor.p12"];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TIZENFORGE_EMBED_ASSETS");
