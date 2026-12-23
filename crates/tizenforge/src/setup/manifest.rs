@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn the_manifest_starts_with_the_core_packages_in_order() {
         let core: Vec<&str> = manifest().packages.iter().filter(|package| !package.optional).map(|package| package.name.as_str()).collect();
-        assert_eq!(core, ["system", "launcher"]);
+        assert_eq!(core, ["system", "system-root", "launcher"]);
         for package in &manifest().packages {
             assert!(crate::validate::valid_id(&package.id), "{}", package.id);
             assert!(package.id.starts_with("io.github.tizenforge."), "{}", package.id);

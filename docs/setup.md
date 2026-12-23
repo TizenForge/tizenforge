@@ -33,7 +33,7 @@ Setup has three parts:
 
 The third part has these steps, in this order:
 
-1. `system`, `launcher`: install TizenForge System and Launcher.
+1. `system`, `system-root`, `launcher`: install TizenForge System, its root helpers and Launcher. System also works without `system-root`, with [these limits](https://github.com/TizenForge/system#root-helpers).
 2. `home`: make Startup the Home app. Startup opens the Launcher.
 3. The optional packages that you select: `firewall`, `ssh-user`, `ssh-root`, `python3`, `strace` and `atl`.
 

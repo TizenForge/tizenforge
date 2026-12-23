@@ -377,8 +377,8 @@ impl Run<'_> {
         if !opened {
             return Err(Error::message(format!("the Home key did not open {launcher}")));
         }
-        // The Home key service of System opens the Launcher without Startup.
-        let keys = format!("{}.keys", package("system").id);
+        // The Home key service of System (Root) opens the Launcher without Startup.
+        let keys = format!("{}.keys", package("system-root").id);
         if wait_running(self.host, &keys, 1)? {
             return Ok("The Home key opens the Launcher".into());
         }
@@ -535,15 +535,15 @@ fn startup_app() -> String {
     format!("{}.startup", package("system").id)
 }
 
-/// While Startup is the Home app, System holds the remote controls and gives the compositor copies of them.
-/// Without Startup, System must give the remotes back within 2 s.
+/// While Startup is the Home app, System (Root) holds the remote controls and gives the compositor copies of them.
+/// Without Startup, it must give the remotes back within 2 s.
 fn release_remotes(host: &dyn Host) -> Result<()> {
     let count = "grep -l -x tizenforge-remote-copy /sys/class/input/event*/device/phys 2>/dev/null | wc -l";
     let remaining = host.run(&format!("sleep 3; {count}"), 60, false)?;
     if remaining.trim() == "0" || remaining.trim().is_empty() {
         return Ok(());
     }
-    let keys = format!("{}.keys", package("system").id);
+    let keys = format!("{}.keys", package("system-root").id);
     println!("  ! {} copies of the remote controls remain, so tizenforge stops {keys}", remaining.trim());
     host.run(&format!("app_launcher -k {} > /dev/null 2>&1; sleep 2; {count}", q(&keys)), 60, false).and_then(|left| match left.trim() {
         "0" | "" => Ok(()),
@@ -1077,11 +1077,11 @@ mod tests {
     #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
         let ids: Vec<String> = plan(&[], false).iter().map(Step::id).collect();
-        assert_eq!(ids, ["system", "launcher", "home"]);
+        assert_eq!(ids, ["system", "system-root", "launcher", "home"]);
         let ids: Vec<String> = plan(&["ssh-root".into(), "firewall".into()], true).iter().map(Step::id).collect();
-        assert_eq!(ids, ["system", "launcher", "home", "firewall", "ssh-root", "ssh-root-keys"]);
+        assert_eq!(ids, ["system", "system-root", "launcher", "home", "firewall", "ssh-root", "ssh-root-keys"]);
         let ids: Vec<String> = plan(&["python3".into(), "ssh-root".into()], false).iter().map(Step::id).collect();
-        assert_eq!(ids[3..], ["ssh-root", "python3"]);
+        assert_eq!(ids[4..], ["ssh-root", "python3"]);
     }
 
     #[test]

@@ -14,7 +14,7 @@ const PREFIX: &str = "io.github.tizenforge.";
 /// A comma list of package IDs that the reset keeps, for tests on a TV that other work uses.
 const KEEP_VARIABLE: &str = "TIZENFORGE_RESET_KEEP";
 /// The last packages to go, in this order: System has Startup, the Home app until the reset, and it holds the remotes.
-const LAST: [&str; 3] = ["atl", "launcher", "system"];
+const LAST: [&str; 4] = ["atl", "launcher", "system.root", "system"];
 
 /// The root folder of System. It holds the package signing keys of `install-keys.sh` and the work folder of the installer.
 const SYSTEM_ROOT: &str = "/opt/usr/tizenforge";
@@ -293,12 +293,12 @@ mod tests {
 
     #[test]
     fn system_goes_last() {
-        let packages: Vec<(String, String)> = ["system", "sshd.root", "atl", "launcher", "firewall"]
+        let packages: Vec<(String, String)> = ["system", "system.root", "sshd.root", "atl", "launcher", "firewall"]
             .iter()
             .map(|name| (format!("{PREFIX}{name}"), "0.1.0".to_string()))
             .collect();
         let names: Vec<String> = removal_order(&packages).iter().map(|id| id.trim_start_matches(PREFIX).to_string()).collect();
-        assert_eq!(names, ["sshd.root", "firewall", "atl", "launcher", "system"]);
+        assert_eq!(names, ["sshd.root", "firewall", "atl", "launcher", "system.root", "system"]);
     }
 
     #[test]

@@ -5,8 +5,17 @@
       "name": "system",
       "title": "TizenForge System",
       "id": "io.github.tizenforge.system",
+      "repo": "system",
+      "version": "0.2.0",
+      "optional": false
+    },
+    {
+      "name": "system-root",
+      "title": "TizenForge System (Root)",
+      "id": "io.github.tizenforge.system.root",
       "root": true,
       "repo": "system",
+      "attr": "root",
       "version": "0.2.0",
       "optional": false
     },
