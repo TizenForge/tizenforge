@@ -485,6 +485,12 @@ fn prepare_uninstall(host: &Session, id: &str, ask: Option<install::Confirm>) ->
             }
         }
     }
+    if is("ssh-root") {
+        eprintln!("SSH (Root) gives tizenforge root on the TV. Without it, the --root commands stop working.");
+        if let Some(ask) = ask {
+            return ask("Remove SSH (Root)?");
+        }
+    }
     if is("launcher") || is("system") {
         if host.has_root()? {
             crate::home::leave(host, id)?;
