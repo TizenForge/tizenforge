@@ -15,7 +15,7 @@
       "title": "TizenForge System",
       "id": "io.github.tizenforge.system",
       "repo": "system",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "optional": false
     },
     {
@@ -25,7 +25,7 @@
       "root": true,
       "repo": "system",
       "attr": "root",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "optional": false
     },
     {
@@ -126,7 +126,7 @@
       "title": "Android runtime (ATL)",
       "id": "io.github.tizenforge.atl",
       "repo": "android-translation-layer",
-      "version": "0.2.0",
+      "version": "0.2.3",
       "optional": true,
       "about": "necessary to install and run Android apps (APK files)"
     }
