@@ -4,7 +4,7 @@
 
 Install an Android app from your Linux PC and open it with your Samsung TV remote. You can keep Samsung Home or choose [Launcher](https://github.com/TizenForge/launcher) as your Home app.
 
-[Connect your TV](#connect-your-tv) · [Install an Android app](#install-an-android-app) · [Choose another tool](#choose-another-tool) · [Compatibility](docs/compatibility.md)
+[Connect your TV](#connect-your-tv) · [Install an Android app](#install-an-android-app) · [Choose another tool](#choose-another-tool) · [Compatibility](docs/compatibility.md) · [Discord](https://discord.gg/9puTnDfnQv)
 
 ![The Library of Launcher shows three rows of apps. Jellyfin is selected. SmartTube, NewPipe, Moonlight and F-Droid are also there.](docs/launcher.webp)
 
