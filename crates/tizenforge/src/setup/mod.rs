@@ -32,6 +32,8 @@ pub const SAMSUNG_HOME: &str = "com.samsung.tv.csfs";
 pub(super) const SSH_ROOT_ID: &str = "io.github.tizenforge.sshd.root";
 pub(super) const ROOT_ID: &str = "io.github.tizenforge.root";
 pub(super) const PYTHON3_ID: &str = "io.github.tizenforge.sshd.tools.python3";
+/// The SSH package of version 0.1.0. SSH (Root) replaces it and uses the same port.
+pub(crate) const OLD_SSH_ID: &str = "io.github.tizenforge.sshd";
 /// Makes the check of one step fail, to test the failure path. Only for tests.
 const FAIL_VARIABLE: &str = "TIZENFORGE_SETUP_FAIL";
 
@@ -42,6 +44,9 @@ pub enum OnFailure {
     Stop,
     Rollback,
 }
+
+/// The version of an installed package that setup cannot read without root.
+const PRESENT: &str = "installed";
 
 /// The progress of setup in the record of this PC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -116,13 +121,18 @@ impl Step {
     }
 }
 
-/// True when the step passed before. A package with another pinned version needs an update. An old record has no version.
+/// True when the step passed before. A package with another pinned version needs an update. A record of version 0.1.0 has no
+/// version, so its packages also need an update.
 fn is_done(record: &Record, step: &Step) -> bool {
     record.last(&step.id()).is_some_and(|entry| entry.state == State::Done) && !needs_update(record, step)
 }
 
 fn needs_update(record: &Record, step: &Step) -> bool {
-    record.last(&step.id()).is_some_and(|entry| entry.state == State::Done && entry.release.is_some() && entry.release != step.release())
+    record.last(&step.id()).is_some_and(|entry| entry.state == State::Done && entry.release != step.release())
+}
+
+fn older(version: &str, than: &str) -> bool {
+    crate::apk::version_numbers(version) < crate::apk::version_numbers(than)
 }
 
 fn package(name: &str) -> &'static Package {
@@ -272,10 +282,29 @@ impl Run<'_> {
         if !self.root {
             let info = self.host.sdb_service(&format!("appcmd:appinfo:{id}"), 60)?;
             let installed = info.lines().any(|line| line.trim() == "appcmd_exitcode:0");
-            return Ok(installed.then(|| "installed".to_string()));
+            return Ok(installed.then(|| PRESENT.to_string()));
         }
         let output = self.query(&format!("select package_version from package_info where package='{id}'"))?;
         Ok(output.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string))
+    }
+
+    /// Corrects the record when a package on the TV is older than the record tells. The versions 0.2.0 and 0.2.1 recorded
+    /// the packages of version 0.1.0 as current without an update.
+    fn correct_versions(&mut self) -> Result<()> {
+        // The tool packages have the versions of their upstream projects.
+        for package in manifest().packages.iter().filter(|package| !package.tool) {
+            let step = Step::Package(package);
+            if !is_done(&self.record, &step) {
+                continue;
+            }
+            let Some(version) = self.installed_version(&package.id)? else { continue };
+            if older(&version, &package.version)
+                && let Some(entry) = self.record.steps.iter_mut().rev().find(|entry| entry.step == package.name)
+            {
+                entry.release = Some(version);
+            }
+        }
+        Ok(())
     }
 
     fn act(&mut self, step: Step) -> Result<Option<Change>> {
@@ -315,8 +344,8 @@ impl Run<'_> {
 
     fn install(&mut self, package: &Package) -> Result<Option<Change>> {
         let installed = self.installed_version(&package.id)?;
-        // Without root, setup cannot read the version on the TV, so the record tells whether the package is old.
-        if !self.root && installed.is_some() && !needs_update(&self.record, &Step::Package(manifest::find(&package.name)?)) {
+        // Without root, setup cannot read the version on the TV. Only the record can tell that the package is current.
+        if !self.root && installed.is_some() && is_done(&self.record, &Step::Package(manifest::find(&package.name)?)) {
             return Ok(None);
         }
         let release = self.options.sources.folder.is_none()
@@ -1114,6 +1143,9 @@ impl Run<'_> {
     /// What the step changed, from its record. The same version does not prove that the package is the same build.
     fn outcome(&self, step: Step) -> String {
         match (step, self.record.steps.last().and_then(|entry| entry.change.as_ref())) {
+            (Step::Package(_), Some(Change::Package { previous: Some(previous), .. })) if previous == PRESENT => {
+                "Installed the current version. ".into()
+            }
             (Step::Package(_), Some(Change::Package { previous: Some(previous), .. })) => format!("Updated from {previous}. "),
             (Step::Package(_), Some(_)) => "Installed. ".into(),
             (Step::Package(_), None) => "Skipped, already on the TV. ".into(),
@@ -1217,15 +1249,26 @@ fn next_steps(optional: &[String], root: bool) -> Vec<String> {
 /// The first run of a setup with root. It installs every package over SDB as owner, asks the helper
 /// owner app to write the boot script and make Startup the boot Home app, and asks for one restart.
 /// The optional root tools and the Home-key choice wait for the next run, which has root.
-fn bootstrap_steps() -> Vec<Step> {
+///
+/// `old` are the optional root packages on the TV that need an update. The packages of version 0.1.0 get root over the
+/// SDB of the TV. After the restart they would keep the only SDB connection, and setup could not connect.
+fn bootstrap_steps(old: Vec<Step>) -> Vec<Step> {
     let mut steps = vec![Step::Info];
     steps.extend(plan(&[], false, true).into_iter().filter(|step| !matches!(step, Step::Home)));
+    steps.extend(old);
     steps.push(Step::Root);
     steps
 }
 
 fn bootstrap(user: &Session, address: String, options: &Options, record: Record, keys: &mut Option<Vec<PathBuf>>) -> Result<Ended> {
-    let steps = bootstrap_steps();
+    let mut old = Vec::new();
+    for package in manifest().packages.iter().filter(|package| package.root && package.optional && package.ssh().is_none()) {
+        let step = Step::Package(package);
+        if !is_done(&record, &step) && crate::install::pkgmgr_has(user, &package.id)? {
+            old.push(step);
+        }
+    }
+    let steps = bootstrap_steps(old);
     // All questions come before the restart, so that setup can continue alone after it.
     let optional = select_optional(options, &record, true)?;
     println!();
@@ -1295,6 +1338,8 @@ enum Ended {
 const EXIT_RESTART: i32 = 3;
 const ROOT_UI: &str = "io.github.tizenforge.root.ui";
 const RESTART_STEPS: &str = "Hold the power button of the remote until the logo shows. Standby is not a restart.";
+/// The time for the service of the old SSH package to end after the removal.
+const OLD_SSH_END: Duration = Duration::from_secs(20);
 /// The time for the user to restart the TV.
 const RESTART_WAIT: Duration = Duration::from_secs(30 * 60);
 /// The time from the first answer of the TV until Startup starts SSH (Root).
@@ -1430,6 +1475,34 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
     }
 }
 
+/// Removes the SSH package of version 0.1.0. Its root login looks like the login of SSH (Root), and both use port 22.
+/// Returns false when the user cancels.
+fn remove_old_ssh(host: &Session, options: &Options) -> Result<bool> {
+    if !crate::install::pkgmgr_has(host, OLD_SSH_ID)? {
+        return Ok(true);
+    }
+    println!();
+    println!("The TV has the SSH package of TizenForge 0.1.0. SSH (Root) replaces it, so setup must remove it first.");
+    println!("Setup copies your SSH keys to SSH (Root). Other computers must pair again.");
+    if interactive() && !options.yes && !yes_no("Remove the old SSH package and continue?", true)? {
+        return Ok(false);
+    }
+    crate::install::uninstall(host, OLD_SSH_ID)?;
+    // The port can also belong to SSH (Root), for example after an update with an earlier version.
+    let new_ssh = crate::install::pkgmgr_has(host, SSH_ROOT_ID)?;
+    let deadline = Instant::now() + OLD_SSH_END;
+    while !new_ssh && ssh_port(host.host()) == Port::Open {
+        if Instant::now() > deadline {
+            return Err(Error::message(format!(
+                "the old SSH package is removed, but its service still runs. Restart the TV. {RESTART_STEPS} Then run `tizenforge setup` again"
+            )));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    println!("  {} Removed the old SSH package", ui::success());
+    Ok(true)
+}
+
 /// `continued` is true when the user already confirmed the plan in this run.
 fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Option<Vec<PathBuf>>) -> Result<Ended> {
     if options.dry_run {
@@ -1471,6 +1544,10 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     // owner, makes Startup the boot Home app and writes the boot script without root, and asks for one
     // restart. After the restart Startup starts SSH (Root), System (Root) and the other boot services,
     // and the next run of setup finishes the root-only work.
+    if root && !remove_old_ssh(&user, options)? {
+        println!("Setup installed nothing. To start again, run `tizenforge setup`.");
+        return Ok(Ended::Code(1));
+    }
     let has_root = root && session.has_root()?;
     if root && !has_root && !crate::bootstrap::root_service_active(&user)? {
         if continued {
@@ -1523,6 +1600,9 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
         check::require(&findings)?;
     }
 
+    if run.root {
+        run.correct_versions()?;
+    }
     if !run.root {
         println!("  Without root, System has these limits: {LIMITS}");
     }
@@ -1566,6 +1646,12 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
             && is_done(&run.record, &step)
             && let Ok(check) = run.check(step)
         {
+            // The part before the restart cannot set the boot flags.
+            if let Step::Package(package) = step
+                && run.root
+            {
+                crate::install::enable_boot_services(run.host, &package.id)?;
+            }
             println!("  {} Done before, and it still works. {check}.", ui::success());
             continue;
         }
@@ -1737,8 +1823,9 @@ mod tests {
     #[test]
     fn the_plan_groups_the_tools_and_the_present_packages() {
         let mut record = Record::default();
-        record.push(done("system"));
-        record.push(done("launcher"));
+        for name in ["system", "launcher"] {
+            record.push(StepRecord { release: Some(package(name).version.clone()), ..done(name) });
+        }
         let steps = plan(&["ssh-user".into()], false, false);
         assert_eq!(
             plan_lines(&steps, &record, None),
@@ -1830,7 +1917,8 @@ mod tests {
         assert!(!is_done(&record, &step) && needs_update(&record, &step));
         assert_eq!(plan_lines(&[step], &record, None), ["- Update TizenForge Launcher to 0.2.0"]);
         record.push(done("launcher"));
-        assert!(is_done(&record, &step), "a record of an older tizenforge has no version");
+        assert!(needs_update(&record, &step), "a record of version 0.1.0 has no version");
+        assert!(older("0.1.0", "0.2.0") && !older("0.2.0", "0.2.0") && !older("0.10.0", "0.2.0"));
     }
 
     #[test]
@@ -1926,7 +2014,7 @@ mod tests {
     #[test]
     fn setup_asks_for_the_keys_of_all_logins_before_the_first_step() {
         let mut record = Record::default();
-        let mut steps = bootstrap_steps();
+        let mut steps = bootstrap_steps(Vec::new());
         assert_eq!(key_logins(&steps, &record), Some("root"));
         steps.extend(plan(&["ssh-user".into()], false, true));
         assert_eq!(key_logins(&steps, &record), Some("root and user"));
@@ -1938,9 +2026,11 @@ mod tests {
 
     #[test]
     fn the_first_root_run_has_no_home_step_before_root() {
-        let ids: Vec<String> = bootstrap_steps().iter().map(Step::id).collect();
+        let ids: Vec<String> = bootstrap_steps(Vec::new()).iter().map(Step::id).collect();
         assert_eq!(ids, ["info", "root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "root-access"]);
         assert!(!ids.iter().any(|id| id == "home"), "{ids:?}");
+        let ids: Vec<String> = bootstrap_steps(vec![Step::Package(package("firewall"))]).iter().map(Step::id).collect();
+        assert_eq!(ids[ids.len() - 2..], ["firewall", "root-access"], "an old root package blocks SDB after the restart");
     }
 
     /// Runs the wait with one port state for each poll. The last state repeats.

@@ -297,7 +297,7 @@ fn check_rules(info: &ApkInfo, state: &TvState, size: u64) -> Result<()> {
     Ok(())
 }
 
-fn version_numbers(version: &str) -> Vec<u64> {
+pub(crate) fn version_numbers(version: &str) -> Vec<u64> {
     version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
 }
 

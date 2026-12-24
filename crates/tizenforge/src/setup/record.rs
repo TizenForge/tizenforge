@@ -91,11 +91,34 @@ impl Record {
         let path = path(host);
         match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text)
-                .map(Some)
+                .map(|mut record: Record| {
+                    record.rename_old_steps();
+                    Some(record)
+                })
                 .map_err(|error| Error::message(format!("{} is not a setup record: {error}", path.display()))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(Error::Io(error)),
         }
+    }
+
+    /// Version 0.1.0 had one SSH package `sshd`, the step `root` was the root access, and the package Root did not exist.
+    fn rename_old_steps(&mut self) {
+        if !self.tizenforge.starts_with("0.1.") {
+            return;
+        }
+        for entry in &mut self.steps {
+            match entry.step.as_str() {
+                "root" => entry.step = "root-access".into(),
+                "ssh-keys" => entry.step = "sshd-keys".into(),
+                _ => {}
+            }
+        }
+        for name in &mut self.optional {
+            if name == "sshd" {
+                *name = "ssh-root".into();
+            }
+        }
+        self.optional.retain(|name| super::manifest::find(name).is_ok());
     }
 
     pub fn save(&mut self, host: &str) -> Result<()> {
@@ -212,5 +235,23 @@ mod tests {
         assert_eq!(loaded.optional, ["ssh-root"]);
         assert_eq!(loaded.format, FORMAT);
         assert!(Record::load("192.0.2.51").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_record_of_version_0_1_0_gets_the_new_names() {
+        let old = |version: &str| Record {
+            tizenforge: version.into(),
+            optional: ["firewall", "sshd", "retro"].map(Into::into).to_vec(),
+            steps: ["root", "system", "sshd", "ssh-keys"].map(|step| entry(step, State::Done, None)).to_vec(),
+            ..Record::default()
+        };
+        let mut record = old("0.1.0");
+        record.rename_old_steps();
+        assert_eq!(record.optional, ["firewall", "ssh-root"]);
+        let steps: Vec<&str> = record.steps.iter().map(|entry| entry.step.as_str()).collect();
+        assert_eq!(steps, ["root-access", "system", "sshd", "sshd-keys"]);
+        let mut record = old("0.2.0");
+        record.rename_old_steps();
+        assert_eq!(record, old("0.2.0"));
     }
 }

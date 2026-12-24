@@ -39,7 +39,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "tizenforge-static";
-  version = "0.2.1";
+  version = "0.2.2";
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [

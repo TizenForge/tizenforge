@@ -123,6 +123,20 @@ Without a terminal, setup stops. `--on-failure continue`, `--on-failure stop` an
 
 Setup records each step and each change in `~/.local/state/tizenforge/setup/<address>.json`. `XDG_STATE_HOME` changes the folder. The record has the versions that were installed before setup and the Home app before setup. A second run reads the record. It checks the steps that are done again and continues at the first step that is not done. If the record belongs to another TV, setup stops.
 
+## Update TizenForge
+
+Download the new `tizenforge` and run `tizenforge setup` again. Setup updates each package that is older than the version that this tizenforge pins. The settings of the apps stay.
+
+### Update from version 0.1.0
+
+The same command updates a TV with version 0.1.0. You do not have to remove anything first.
+
+- Setup removes the old package `io.github.tizenforge.sshd` after a question, because SSH (Root) replaces it on the same port. It copies the public keys of this PC to SSH (Root). Pair your other computers again.
+- Version 0.1.0 had root only until a restart of the TV. The new root is persistent, so setup asks for one restart.
+- Setup does not update the 240p Test Suite, which is no longer in the setup list. It stays on the TV.
+
+Use tizenforge 0.2.2 or later. The versions 0.2.0 and 0.2.1 can leave old packages on the TV. Setup of a later version also corrects this.
+
 ## Remove TizenForge
 
 ```sh

@@ -471,6 +471,11 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     if let Some(missing) = ssh_keys.iter().find(|file| !Path::new(file).is_file()) {
         return Err(Error::message(format!("the key file {missing} does not exist")));
     }
+    if package.name == "ssh-root" && install::pkgmgr_has(session, crate::setup::OLD_SSH_ID)? {
+        return Err(Error::message(
+            "the TV has the SSH package of TizenForge 0.1.0, which uses the same port. Run `tizenforge setup` to update TizenForge, or remove the old package with `tizenforge uninstall io.github.tizenforge.sshd`",
+        ));
+    }
     check::before_install(session, package)?;
     let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
     eprintln!("  Installing {}…", package.title);
