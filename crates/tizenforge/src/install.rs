@@ -391,7 +391,10 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
     let remote = format!("{INSTALL_DIR}/{package}.{kind}");
     let data = signed_bytes(path, options.sign_dir)?;
     host.push_to_sdk_tmp(&data, &remote, 0o644)?;
-    let out = host.sdb_service(&format!("shell:0 vd_appinstall {} {}", q(&app_id), q(&remote)), 300)?;
+    let out = host.sdb_service(&format!("shell:0 vd_appinstall {} {}", q(&app_id), q(&remote)), 300);
+    // SDB cannot delete a file, but an empty file in its place frees the space. The install result does not depend on it.
+    let _ = host.push_to_sdk_tmp(b"", &remote, 0o644);
+    let out = out?;
     if !out.contains("install completed") {
         return Err(install_error(&out));
     }
@@ -984,9 +987,10 @@ mod tests {
         assert!(scripts.iter().any(|script| script.contains("User::Pkg::org.example.one")), "{scripts:?}");
         assert!(scripts.iter().any(|script| script.contains(&format!("rm -f {remote}"))), "{scripts:?}");
         let pushes = host.pushes.borrow();
-        assert_eq!(pushes.len(), 1);
+        assert_eq!(pushes.len(), 2);
         assert_eq!(pushes[0].0, fs::read(&path).unwrap());
         assert_eq!(pushes[0].1, remote);
+        assert_eq!((pushes[1].0.as_slice(), &pushes[1].1), (&b""[..], &remote));
         assert_eq!(
             host.service_calls.borrow().as_slice(),
             &[("shell:0 vd_appinstall org.example.one.main /home/owner/share/tmp/sdk_tools/tmp/org.example.one.tpk".to_string(), 300)]
@@ -998,6 +1002,17 @@ mod tests {
         let (result, host, _) = manifest_install("app_id[org.example.one.main] install completed\n", false, TPK, None);
         assert!(result.is_ok(), "{result:?}");
         assert!(host.scripts().is_empty());
+    }
+
+    #[test]
+    fn the_uploaded_package_leaves_no_data_on_the_tv() {
+        for output in ["app_id[org.example.one.main] install completed\n", "install failed[118]\n"] {
+            let (_, host, _) = manifest_install(output, false, TPK, None);
+            let pushes = host.pushes.borrow();
+            assert_eq!(pushes.len(), 2, "{output}");
+            assert!(pushes[1].0.is_empty());
+            assert_eq!(pushes[1].1, pushes[0].1);
+        }
     }
 
     #[test]
