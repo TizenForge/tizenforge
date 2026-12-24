@@ -381,7 +381,17 @@ fn probe_findings(result: &ProbeResult, android: bool) -> Vec<Finding> {
     findings.push(Finding::new(
         "ELF loader",
         Status::Passed,
-        format!("{} libraries, {} functions, {} load tests passed", result.libraries, result.symbols, result.loaded),
+        format!(
+            "{} libraries, {} functions, {} load tests passed{}",
+            result.libraries,
+            result.symbols,
+            result.loaded,
+            match result.copied {
+                Some(true) => ", code copied",
+                Some(false) => ", code mapped",
+                None => "",
+            }
+        ),
     ));
     findings
 }
@@ -1031,6 +1041,7 @@ mod tests {
             space: Some(2_000_000_000),
             clock: Some(true),
             screen: Some(true),
+            copied: Some(false),
         }
     }
 
@@ -1039,7 +1050,7 @@ mod tests {
         let findings = probe_findings(&good_probe(), false);
         assert!(findings.iter().all(|finding| finding.status == Status::Passed), "{findings:?}");
         let loader = findings.iter().find(|finding| finding.name == "ELF loader").unwrap();
-        assert_eq!(loader.text, "18 libraries, 142 functions, 17 load tests passed");
+        assert_eq!(loader.text, "18 libraries, 142 functions, 17 load tests passed, code mapped");
         let tv = findings.iter().find(|finding| finding.name == "TV").unwrap();
         assert_eq!(tv.text, "Tizen 7.0.0, firmware T-PTMCDEUC-2005.3, build 2026-11-13");
         assert!(require(&findings).is_ok());

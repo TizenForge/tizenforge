@@ -126,6 +126,7 @@
             name = "TizenForge Probe";
             service = true;
             nodisplay = true;
+            metadata."tizenforge.loader.trace" = "/home/owner/share/tmp/sdk_tools/tizenforge-probe.request";
           };
           teardown = loader.lib.nativeApp {
             crate = ./teardown;

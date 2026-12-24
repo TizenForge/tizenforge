@@ -44,6 +44,8 @@ pub struct ProbeResult {
     pub space: Option<u64>,
     pub clock: Option<bool>,
     pub screen: Option<bool>,
+    /// True if the loader copied the code of the app, because the TV refused a mapping of the file.
+    pub copied: Option<bool>,
 }
 
 /// Installs the probe app, runs the check and removes the app again.
@@ -152,6 +154,8 @@ fn parse_markers(names: &[String], token: &str, result: &mut ProbeResult) {
                     result.space = Some(bytes);
                 }
             }
+            "step.rust.file" => result.copied = Some(false),
+            "step.rust.copy" => result.copied = Some(true),
             "clock.ok" => result.clock = Some(true),
             "clock.bad" => result.clock = Some(false),
             "screen.on" => result.screen = Some(true),
@@ -387,6 +391,25 @@ mod tests {
         };
         let error = PROBE.wait(&host, token, Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
         assert!(error.contains("libc.so.6 not found"), "{error}");
+    }
+
+    #[test]
+    fn a_timeout_names_the_start_steps_of_the_request() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let step = |token: &str, name: &str| format!("{RESULT_PREFIX}{token}.step.{name}");
+        let host = MockHost {
+            lists: RefCell::new(vec![
+                step(token, "mapped.copy.mprotect-1"),
+                step(token, "dotnet"),
+                step("ffffffffffffffffffffffffffffffff", "rust.file"),
+            ]),
+            ..MockHost::default()
+        };
+        let error = PROBE.wait(&host, token, Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
+        assert!(error.ends_with("Completed start steps: dotnet, mapped.copy.mprotect-1"), "{error}");
+        host.lists.borrow_mut().clear();
+        let error = PROBE.wait(&host, token, Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
+        assert!(error.ends_with("No start step completed"), "{error}");
     }
 
     #[test]

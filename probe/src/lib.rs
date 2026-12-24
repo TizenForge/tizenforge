@@ -56,7 +56,8 @@ fn main(_app: &Application) -> Result<(), Box<dyn std::error::Error>> {
     let Some(request) = parse_request(&text) else {
         return Ok(());
     };
-    clean_results(directory);
+    clean_results(directory, &request.token);
+    write_marker(directory, &request.token, &format!("step.rust.{}", if code_is_file() { "file" } else { "copy" }))?;
     if request.firmware {
         write_marker(directory, &request.token, &firmware_marker())?;
     }
@@ -168,13 +169,30 @@ fn hex_encode(bytes: &[u8]) -> String {
     text
 }
 
-fn clean_results(directory: &Path) {
+/// True if the code of this library is a mapping of its file, and false if the loader copied it into anonymous memory.
+fn code_is_file() -> bool {
+    let maps = fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    has_file(&maps, code_is_file as *const () as usize)
+}
+
+fn has_file(maps: &str, address: usize) -> bool {
+    maps.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let range = fields.next().and_then(|range| range.split_once('-'));
+        let limits = range.and_then(|(start, end)| Some((usize::from_str_radix(start, 16).ok()?, usize::from_str_radix(end, 16).ok()?)));
+        limits.is_some_and(|(start, end)| (start..end).contains(&address)) && fields.nth(4).is_some_and(|path| path.starts_with('/'))
+    })
+}
+
+/// Keeps the steps that the .NET host wrote for this request.
+fn clean_results(directory: &Path, token: &str) {
+    let steps = format!("{RESULT_PREFIX}{token}.step.");
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(|name| name.starts_with(RESULT_PREFIX)) {
+        if name.to_str().is_some_and(|name| name.starts_with(RESULT_PREFIX) && !name.starts_with(&steps)) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -245,8 +263,9 @@ fn parse_apphost_version(text: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-fn supported_version(major: u32, minor: u32) -> bool {
-    major >= 6 || (major == 3 && minor == 1)
+/// The .NET host of an app is a .NET Standard 2.0 library. Only the root helper needs a newer runtime.
+fn supported_version(major: u32) -> bool {
+    major >= 2
 }
 
 fn runtime_state() -> RuntimeState {
@@ -260,9 +279,9 @@ fn runtime_state() -> RuntimeState {
         && fs::metadata(directory.join("libcoreclr.so")).is_ok()
         && fs::metadata(directory.join("System.Private.CoreLib.dll")).is_ok()
         && let Some(name) = directory.file_name().and_then(|name| name.to_str())
-        && let Some((major, minor)) = parse_apphost_version(name)
+        && let Some((major, _)) = parse_apphost_version(name)
     {
-        return if supported_version(major, minor) { RuntimeState::Supported } else { RuntimeState::Missing };
+        return if supported_version(major) { RuntimeState::Supported } else { RuntimeState::Missing };
     }
     if fs::metadata(DOTNET).is_ok() { RuntimeState::Unavailable } else { RuntimeState::Missing }
 }
@@ -400,6 +419,16 @@ mod tests {
     }
 
     #[test]
+    fn the_maps_tell_if_the_code_is_a_file() {
+        let maps =
+            "1000-2000 r-xp 00000000 b3:01 12 /opt/usr/lib.so\n2000-3000 r-xp 00000000 00:00 0 \n3000-4000 rw-p 00000000 00:00 0 [heap]\n";
+        assert!(has_file(maps, 0x1fff));
+        assert!(!has_file(maps, 0x2000));
+        assert!(!has_file(maps, 0x3000));
+        assert!(!has_file(maps, 0x4000));
+    }
+
+    #[test]
     fn a_reason_becomes_one_file_name_part() {
         assert_eq!(safe_name("libc.so.6: cannot open shared object"), "libc.so.6_cannot_open_shared_object");
         assert_eq!(safe_name("a/b;c"), "a_b_c");
@@ -419,10 +448,9 @@ mod tests {
         assert_eq!(parse_apphost_version("6.0.9"), Some((6, 0)));
         assert_eq!(parse_apphost_version("3.1.3"), Some((3, 1)));
         assert_eq!(parse_apphost_version("6.0"), None);
-        assert!(supported_version(8, 0));
-        assert!(supported_version(3, 1));
-        assert!(!supported_version(3, 0));
-        assert!(!supported_version(5, 0));
+        assert!(supported_version(8));
+        assert!(supported_version(2));
+        assert!(!supported_version(1));
         assert_eq!(clock_marker(0), "clock.bad");
         assert_eq!(clock_marker(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()), "clock.ok");
     }

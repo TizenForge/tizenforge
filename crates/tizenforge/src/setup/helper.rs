@@ -81,10 +81,27 @@ impl Helper {
                 return Err(Error::message(format!("{} failed on the TV{detail}", self.title)));
             }
             if Instant::now() >= deadline {
-                return Err(Error::message(format!("{} gave no answer within {} s", self.title, timeout.as_secs())));
+                let steps = self.steps(host, token);
+                return Err(Error::message(format!("{} gave no answer within {} s. {steps}", self.title, timeout.as_secs())));
             }
             std::thread::sleep(poll);
         }
+    }
+
+    /// Tells how far the start of the app came, from the files that the .NET host and the app write.
+    fn steps(&self, host: &dyn Host, token: &str) -> String {
+        let prefix = format!("{}{token}.step.", self.prefix);
+        let Ok(names) = host.list(SDK_TMP) else {
+            return "The start steps are not readable".into();
+        };
+        let mut steps: Vec<&str> = names.iter().filter_map(|name| name.strip_prefix(&prefix)).collect();
+        // The order of the start. An unknown step goes last.
+        let order = ["dotnet", "mapped", "rust", "log", "error", "ended"];
+        steps.sort_by_key(|step| {
+            let kind = step.split('.').next().unwrap_or(step);
+            (order.iter().position(|known| *known == kind).unwrap_or(order.len()), *step)
+        });
+        if steps.is_empty() { "No start step completed".into() } else { format!("Completed start steps: {}", steps.join(", ")) }
     }
 
     fn reason(&self, host: &dyn Host, token: &str) -> Option<String> {

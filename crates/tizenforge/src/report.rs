@@ -151,7 +151,7 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         ),
         Err(error) => section(text, "TV", &format!("cannot read it: {error}")),
     }
-    let findings = crate::setup::check::run_quick(session);
+    let findings = crate::setup::check::run(session);
     let mut checks: Vec<String> = findings.iter().map(|finding| finding.line()).collect();
     checks.push(crate::setup::check::summary(&findings));
     section(text, "Checks", &checks.join("\n"));
