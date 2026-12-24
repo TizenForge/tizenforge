@@ -36,7 +36,7 @@
       platformSource = platform.outPath;
       cargoLock = {
         lockFile = ./Cargo.lock;
-        outputHashes."tizenforge-apk-wrapper-0.2.0" = "sha256-51TvivhzumBR4mCpgtCNH4jEG2b6NSmFhwy4yEocG1I=";
+        outputHashes."tizenforge-apk-wrapper-0.2.0" = "sha256-/pZ+1DrW1cQ+vtp2aV9HH2TjpwaPfPTeMG6eTmXn8B0=";
       };
       # Copy the crates that the lock file uses into a workspace of their own.
       workspaceSetupFor =

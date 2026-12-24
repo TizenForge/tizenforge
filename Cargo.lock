@@ -1705,7 +1705,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-apk-wrapper"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/apk-wrapper.git#13d4c8fe3f8892f9dbd7fb4d14b74e703c02147c"
+source = "git+https://github.com/TizenForge/apk-wrapper.git#7b759ddbc5af0f5d776b41bf137b2533c3fe7ffd"
 dependencies = [
  "flate2",
  "image-webp",
