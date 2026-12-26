@@ -340,7 +340,7 @@ pub fn sdk_list(host: &str, folder: &str) -> Result<Vec<String>> {
 /// Reads output from a named SDB service under the host lock.
 pub fn service(host: &str, name: &str, timeout: u64) -> Result<String> {
     // An uninstall reply can be lost after the TV removed the package, so do not repeat it.
-    let attempts = if name.contains("vd_appuninstall") { 1 } else { SDB_ATTEMPTS };
+    let attempts = if name.contains("vd_appuninstall") || name.contains("appcmd:uninstall") { 1 } else { SDB_ATTEMPTS };
     sdb_operation(host, timeout, attempts, |sdb| {
         let deadline = Instant::now() + Duration::from_secs(timeout.max(1) + 30);
         sdb::read_service(host, sdb, name, deadline)

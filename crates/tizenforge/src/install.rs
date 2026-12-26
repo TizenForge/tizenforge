@@ -500,8 +500,9 @@ pub fn install(host: &dyn Host, path: &Path, options: &Options) -> Result<String
     Ok(out)
 }
 
-/// Uninstalls with `vd_appuninstall` and with root falls back to `pkgcmd`. The WAS database of `vd_appuninstall` does
-/// not know some packages, for example the apps that TizenForge System installed and TizenForge Firewall.
+/// Uninstalls with `vd_appuninstall`, falls back to `appcmd:uninstall` where the restricted shell service refuses
+/// it, and with root falls back to `pkgcmd`. The WAS database of `vd_appuninstall` does not know some packages, for
+/// example the apps that TizenForge System installed and TizenForge Firewall.
 pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
     validate_package_id(package)?;
     let root = host.has_root()?;
@@ -618,9 +619,25 @@ fn was_uninstall(host: &dyn Host, package: &str) -> Result<String> {
     }
     let mut out = String::new();
     for app in &apps {
-        out = host.sdb_service(&format!("shell:0 vd_appuninstall {app}"), 300)?;
-        if out.contains("uninstall completed") {
-            return Ok(last_lines(&out));
+        match host.sdb_service(&format!("shell:0 vd_appuninstall {app}"), 300) {
+            Ok(text) => {
+                if text.contains("uninstall completed") {
+                    return Ok(last_lines(&text));
+                }
+                out = text;
+            }
+            Err(_) => {
+                // Tizen 5 refuses the vd_appuninstall command of the restricted shell service. The
+                // appcmd service accepts the uninstall of a package there.
+                let mut appcmd_out = String::new();
+                for app in &apps {
+                    appcmd_out = host.sdb_service(&format!("appcmd:uninstall:{app}"), 300)?;
+                    if appcmd_out.lines().any(|line| line.trim() == "appcmd_exitcode:0") {
+                        return Ok(last_lines(&appcmd_out));
+                    }
+                }
+                return Err(Error::message(format!("appcmd:uninstall failed: {}", tail_chars(appcmd_out.trim(), 300))));
+            }
         }
     }
     Err(Error::message(format!("vd_appuninstall failed: {}", tail_chars(out.trim(), 300))))
@@ -662,6 +679,7 @@ mod tests {
         state: String,
         root: bool,
         service_fails: bool,
+        reject_vd_uninstall: bool,
     }
 
     impl MockHost {
@@ -675,6 +693,7 @@ mod tests {
                 state: "home=org.example.home\nend=\n".to_string(),
                 root: true,
                 service_fails: false,
+                reject_vd_uninstall: false,
             }
         }
 
@@ -710,6 +729,9 @@ mod tests {
 
         fn sdb_service(&self, name: &str, timeout: u64) -> Result<String> {
             self.service_calls.borrow_mut().push((name.to_string(), timeout));
+            if self.reject_vd_uninstall && name.starts_with("shell:0 vd_appuninstall") {
+                return Err(Error::message("sdb: service rejected"));
+            }
             Ok(self.service.borrow_mut().pop_front().unwrap_or_default())
         }
 
@@ -1172,6 +1194,26 @@ mod tests {
         let (result, _) = run_uninstall("org.example.one", &["\nappcmd_returnstr\n\0\nappcmd_exitcode:255\n"]);
         let error = result.unwrap_err().to_string();
         assert!(error.contains("org.example.one is not installed"), "{error}");
+    }
+
+    #[test]
+    fn uninstall_falls_back_to_appcmd_when_vd_appuninstall_is_rejected() {
+        let mut host = MockHost::new(&[
+            "\nappcmd_returnstr:AbCdE12345.One:dotnet\n\nappcmd_exitcode:0\n",
+            "__return_cb req_id[1] pkgid[AbCdE12345] key[end] val[ok]\nappcmd_exitcode:0\n",
+        ]);
+        host.reject_vd_uninstall = true;
+        let result = super::uninstall(&host, "AbCdE12345").unwrap();
+        assert!(result.contains("key[end] val[ok]"), "{result}");
+        let calls: Vec<String> = host.service_calls.borrow().iter().map(|(name, _)| name.clone()).collect();
+        assert_eq!(
+            calls,
+            [
+                "appcmd:appinfo:AbCdE12345".to_string(),
+                "shell:0 vd_appuninstall AbCdE12345.One".to_string(),
+                "appcmd:uninstall:AbCdE12345.One".to_string(),
+            ]
+        );
     }
 
     #[test]
