@@ -100,6 +100,8 @@ This setup never uses root. It installs System and Launcher. To add SSH (User), 
 tizenforge status
 ```
 
+To read a TV other than the saved one, add its address, for example `tizenforge status 192.0.2.50`.
+
 `tizenforge status` shows the TV, the root access, both [Home settings](tv-access.md#home-app-vconf-and-power), the progress of setup, the installed tools and the Android apps. It changes nothing.
 
 ## Checks

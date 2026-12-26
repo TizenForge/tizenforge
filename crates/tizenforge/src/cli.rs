@@ -109,6 +109,8 @@ pub enum Commands {
     Status {
         #[command(flatten)]
         output: Output,
+        /// TV address. Defaults to the saved address
+        address: Option<String>,
     },
     /// Test the TV with a probe app. Add --root to test root access.
     #[command(
@@ -682,8 +684,12 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             println!("Recovery: teardown {}, deep recovery {}", plan.recovery.teardown, plan.recovery.deep_recovery);
             Ok(0)
         }
-        Commands::Status { output } => {
-            let status = crate::status::read(&rooted()?)?;
+        Commands::Status { output, address } => {
+            let session = match address {
+                Some(address) => Session::with_root(crate::setup::resolve_host(Some(address))?),
+                None => rooted()?,
+            };
+            let status = crate::status::read(&session)?;
             output.print(&status, || status.summary())?;
             Ok(0)
         }
@@ -999,6 +1005,9 @@ mod tests {
     #[test]
     fn the_host_option_works_before_and_after_the_command() {
         let host = |line: &str| Args::try_parse_from(line.split(' ')).unwrap().host;
+        assert!(
+            matches!(Args::try_parse_from(["tizenforge", "status", "192.0.2.1"]).unwrap().command, Commands::Status { address: Some(address), .. } if address == "192.0.2.1")
+        );
         assert_eq!(host("tizenforge --host 192.0.2.5 status").as_deref(), Some("192.0.2.5"));
         assert_eq!(host("tizenforge home --host 192.0.2.5").as_deref(), Some("192.0.2.5"));
         assert_eq!(host("tizenforge status"), None);
