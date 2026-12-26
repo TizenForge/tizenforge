@@ -866,6 +866,7 @@ mod tests {
     #[test]
     fn the_process_check_keeps_the_connection() {
         assert!(runs_ssh_root("1598 corerun TizenForge.Loader.dll --library libtizenforge_root_service.so"));
+        assert!(runs_ssh_root("1220 /run/tizenforge-root-view/tfdotnet TizenForge.Loader.dll --library libtizenforge_root_service.so"));
         assert!(runs_ssh_root("1367 /opt/usr/apps/io.github.tizenforge.sshd.root/bin/TizenForge.Loader.dll"));
         assert!(!runs_ssh_root("3835 /opt/usr/apps/io.github.tizenforge.system.root/bin/TizenForge.Loader.dll"));
     }

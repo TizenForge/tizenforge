@@ -85,7 +85,7 @@ Without `--ssh-key`, setup copies all public keys that it finds in `~/.ssh`. The
 tizenforge setup --no-root
 ```
 
-This setup never uses root. It installs System and Launcher. To add SSH (User), use `--with ssh-user`. SSH (User) brings the development tools `python3` and `strace`. Setup does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup, and setup opens the Launcher at the end. System can redirect the Home key to another app without root, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change).
+This setup never uses root. It installs System and Launcher. To add SSH (User), use `--with ssh-user`. SSH (User) brings the development tools `python3` and `strace`. Setup does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup, and setup opens the Launcher at the end. Without root, the Home key always opens Samsung Home, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change).
 
 - When a normal setup cannot get root, it offers `c` to continue without root. A script must give `--no-root`.
 - Startup starts the services. The TV itself does not start them at boot.

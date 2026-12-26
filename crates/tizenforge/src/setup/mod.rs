@@ -515,7 +515,7 @@ impl Run<'_> {
         // On the first run the services do not run yet. Launching Startup now would start them without
         // root, so setup only confirms that Startup is the boot Home app.
         if self.bootstrap {
-            return Ok("Startup is the boot Home app. The TV opens the Launcher after the restart".into());
+            return Ok("Startup is the boot Home app. The TV opens Samsung Home after the restart, until setup changes the Home key".into());
         }
         if !self.root {
             return self.check_startup(startup, state.get("chosen").and_then(Value::as_str));

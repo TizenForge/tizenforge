@@ -21,6 +21,7 @@ const LOADERS: &[&str] = &["/lib/ld-linux.so.3", "/lib/ld-linux-armhf.so.3"];
 const CLOCK_LIMIT: u64 = 24 * 60 * 60;
 const CORERUN: &str = "/usr/share/dotnet.tizen/netcoreapp/corerun";
 const DOTNET_FALLBACK: &str = "/usr/share/dotnet.tizen/netcoreapp";
+const RUNTIME_BASES: [&str; 3] = [DOTNET_FALLBACK, "/usr/share/dotnet/shared/Microsoft.NETCore.App", "/usr/share/dotnet.tizen"];
 const DOTNET: &str = "/usr/bin/dotnet";
 const PRD_INFO: &str = "/etc/prd_info.ini";
 const OS_RELEASE: &str = "/etc/os-release";
@@ -277,15 +278,47 @@ fn runtime_state() -> RuntimeState {
     {
         return RuntimeState::Supported;
     }
-    if let Ok(directory) = fs::canonicalize(DOTNET_FALLBACK)
-        && fs::metadata(directory.join("libcoreclr.so")).is_ok()
-        && fs::metadata(directory.join("System.Private.CoreLib.dll")).is_ok()
-        && let Some(name) = directory.file_name().and_then(|name| name.to_str())
-        && let Some((major, minor)) = parse_apphost_version(name)
-    {
-        return if runs_home_helper(major, minor) { RuntimeState::Supported } else { RuntimeState::Old };
+    for base in RUNTIME_BASES {
+        if let Some((major, minor)) = runtime_version(base) {
+            return if runs_home_helper(major, minor) { RuntimeState::Supported } else { RuntimeState::Old };
+        }
     }
     if fs::metadata(DOTNET).is_ok() { RuntimeState::Unavailable } else { RuntimeState::Missing }
+}
+
+fn runtime_version(base: &str) -> Option<(u32, u32)> {
+    let base = Path::new(base);
+    if let Ok(directory) = fs::canonicalize(base)
+        && runtime_files(&directory)
+        && let Some(name) = directory.file_name().and_then(|name| name.to_str())
+    {
+        return parse_apphost_version(name);
+    }
+    let mut best: Option<((u32, u32), PathBuf)> = None;
+    for entry in fs::read_dir(base).ok()?.flatten() {
+        let path = entry.path();
+        if !runtime_files(&path) {
+            continue;
+        }
+        let directory = fs::canonicalize(&path).unwrap_or(path);
+        let Some(name) = directory.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(version) = parse_apphost_version(name) else {
+            continue;
+        };
+        match best.as_ref() {
+            Some((current, _)) if version <= *current => {}
+            _ => best = Some((version, directory)),
+        }
+    }
+    best.map(|(version, _)| version)
+}
+
+fn runtime_files(directory: &Path) -> bool {
+    directory.is_dir()
+        && fs::metadata(directory.join("libcoreclr.so")).is_ok()
+        && fs::metadata(directory.join("System.Private.CoreLib.dll")).is_ok()
 }
 
 fn runtime_marker() -> String {

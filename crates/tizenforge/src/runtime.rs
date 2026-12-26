@@ -11,8 +11,16 @@ pub const LIST_PROBE: &str = "/usr/bin/dotnet --list-runtimes 2>&1; printf '\\n_
 /// The exit marker of [`LIST_PROBE`].
 pub const EXIT_MARKER: &str = "__tizenforge_exit:";
 /// The shell that finds the active runtime when `--list-runtimes` is absent.
-pub const FALLBACK_PROBE: &str = "p=$(readlink -f /usr/share/dotnet.tizen/netcoreapp); printf 'path=%s\\n' \"$p\"; \
-    if [ -r \"$p/libcoreclr.so\" ] && [ -r \"$p/System.Private.CoreLib.dll\" ]; then printf 'readable=1\\n'; \
+pub const FALLBACK_PROBE: &str = "p=; \
+    for base in /usr/share/dotnet/shared/Microsoft.NETCore.App /usr/share/dotnet.tizen/netcoreapp /usr/share/dotnet.tizen; do \
+      if [ -r \"$base/libcoreclr.so\" ] && [ -r \"$base/System.Private.CoreLib.dll\" ]; then p=$(readlink -f \"$base\"); break; fi; \
+      for entry in \"$base\"/*; do \
+        if [ -r \"$entry/libcoreclr.so\" ] && [ -r \"$entry/System.Private.CoreLib.dll\" ]; then p=$(readlink -f \"$entry\"); fi; \
+      done; \
+      [ -n \"$p\" ] && break; \
+    done; \
+    printf 'path=%s\\n' \"$p\"; \
+    if [ -n \"$p\" ] && [ -r \"$p/libcoreclr.so\" ] && [ -r \"$p/System.Private.CoreLib.dll\" ]; then printf 'readable=1\\n'; \
     else printf 'readable=0\\n'; fi";
 
 /// Returns the supported runtime from the output of [`LIST_RUNTIMES`].
@@ -51,6 +59,12 @@ mod tests {
         assert_eq!(parse_fallback("path=/opt/dotnet/6.0.9\nreadable=0\n"), None);
         assert_eq!(parse_fallback("path=/opt/dotnet/not-a-version\nreadable=1\n"), None);
         assert_eq!(parse_fallback("no fields\n"), None);
+    }
+
+    #[test]
+    fn the_fallback_probe_is_valid_shell() {
+        let script = format!("{}; true", FALLBACK_PROBE);
+        assert!(std::process::Command::new("sh").args(["-n", "-c", &script]).status().unwrap().success());
     }
 
     #[test]

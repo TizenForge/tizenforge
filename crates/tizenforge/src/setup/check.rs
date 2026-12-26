@@ -173,11 +173,14 @@ fn script() -> String {
     format!(
         r#"for l in {}; do for d in /lib /usr/lib; do [ -e $d/$l ] && echo "lib.$l=$(od -An -tx1 -N40 $d/$l 2>/dev/null | tr -d ' \n')" && break; done; done
 echo "free=$(df -k /opt/usr 2>/dev/null | tail -n 1 | awk '{{print $4}}')"
+[ -x /run/tizenforge-root-view/tfdotnet ] && echo "host.tfdotnet-view=yes"
+for d in /opt/usr/apps/io.github.tizenforge.*; do [ -x "$d/bin/tfdotnet" ] && echo "host.tfdotnet-package=yes" && break; done
 [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ] && echo "host.corerun=yes"
 [ -x /usr/bin/dotnet-inhouse ] && echo "host.inhouse=yes"
 [ -x /usr/bin/dotnet ] && echo "host.dotnet=yes"
 [ -x /lib/ld-linux.so.3 ] && echo "host.ld=yes"
 [ -x /lib/ld-linux-armhf.so.3 ] && echo "host.ldhf=yes"
+echo "host.tfdotnet-view-label=$(ls -Zl /run/tizenforge-root-view/tfdotnet 2>/dev/null | awk '{{print $5}}')"
 echo "host.corerun-label=$(ls -Zl /usr/share/dotnet.tizen/netcoreapp/corerun 2>/dev/null | awk '{{print $5}}')"
 echo "time=$(date +%s)"
 echo "screen=$(vconftool get memory/pm/state 2>/dev/null | sed -n 's/.*value = \([0-9]*\).*/\1/p')"
@@ -207,31 +210,64 @@ fn libraries(name: &'static str, list: &[&str], facts: &HashMap<&str, &str>) -> 
     }
 }
 
-/// The .NET host of the root switch: corerun keeps the Smack label, and the other hosts can change the identity.
+/// The .NET host of the root switch: the tfdotnet view host and corerun keep the Smack label, and the other hosts can
+/// change the identity.
 fn switch_host(facts: &HashMap<&str, &str>) -> Finding {
-    if facts.contains_key("host.corerun") {
-        match facts.get("host.corerun-label").copied().unwrap_or("") {
-            "_" => Finding::new("Switch host", Status::Passed, "corerun, label _"),
-            "" => Finding::new("Switch host", Status::Warning, "the switch uses corerun, but the TV does not show its Smack label"),
-            label => Finding::new(
+    let label = |key: &str| facts.get(key).copied().unwrap_or("");
+    if facts.contains_key("host.tfdotnet-view") && label("host.tfdotnet-view-label") == "_" {
+        return Finding::new("Switch host", Status::Passed, "tfdotnet view host, label _");
+    }
+    if facts.contains_key("host.corerun") && label("host.corerun-label") == "_" {
+        return Finding::new("Switch host", Status::Passed, "corerun, label _");
+    }
+    if facts.contains_key("host.tfdotnet-view") {
+        return match label("host.tfdotnet-view-label") {
+            "" => Finding::new(
                 "Switch host",
                 Status::Warning,
-                format!("the switch uses corerun with Smack label {label}, not _. A Smack label change can fail"),
+                "the switch uses the tfdotnet view host, but the TV does not show its Smack label",
             ),
-        }
-    } else if facts.contains_key("host.inhouse") {
-        Finding::new("Switch host", Status::Warning, "the TV has no corerun. The switch uses dotnet-inhouse and can change the Smack label")
+            value => Finding::new(
+                "Switch host",
+                Status::Warning,
+                format!("the switch uses the tfdotnet view host with Smack label {value}, not _. A Smack label change can fail"),
+            ),
+        };
+    }
+    if facts.contains_key("host.tfdotnet-package") {
+        return Finding::new(
+            "Switch host",
+            Status::Warning,
+            "the TV has a tfdotnet host in the package, but no floor-label view host. The switch can change the Smack label",
+        );
+    }
+    if facts.contains_key("host.corerun") {
+        return match label("host.corerun-label") {
+            "" => Finding::new("Switch host", Status::Warning, "the switch uses corerun, but the TV does not show its Smack label"),
+            value => Finding::new(
+                "Switch host",
+                Status::Warning,
+                format!("the switch uses corerun with Smack label {value}, not _. A Smack label change can fail"),
+            ),
+        };
+    }
+    if facts.contains_key("host.inhouse") {
+        Finding::new(
+            "Switch host",
+            Status::Warning,
+            "the TV has no floor-label tfdotnet or corerun host. The switch uses dotnet-inhouse and can change the Smack label",
+        )
     } else if (facts.contains_key("host.ld") || facts.contains_key("host.ldhf")) && facts.contains_key("host.dotnet") {
         Finding::new(
             "Switch host",
             Status::Warning,
-            "the TV has no corerun. The switch uses the dynamic loader and dotnet, and can change the identity",
+            "the TV has no floor-label tfdotnet or corerun host. The switch uses the dynamic loader and dotnet, and can change the identity",
         )
     } else if facts.contains_key("host.dotnet") {
         Finding::new(
             "Switch host",
             Status::Warning,
-            "the TV has no corerun. The switch uses /usr/bin/dotnet directly, and can change the identity",
+            "the TV has no floor-label tfdotnet or corerun host. The switch uses /usr/bin/dotnet directly, and can change the identity",
         )
     } else {
         Finding::new("Switch host", Status::Warning, "the TV has no .NET host for a root switch")
@@ -922,6 +958,8 @@ mod tests {
             "time=1800000100",
             "screen=1",
             "wayland=yes",
+            "host.tfdotnet-view=yes",
+            "host.tfdotnet-view-label=_",
             "host.corerun=yes",
             "host.dotnet=yes",
             "host.corerun-label=_",
@@ -973,7 +1011,7 @@ mod tests {
     #[test]
     fn a_switch_host_without_corerun_or_floor_label_warns() {
         let no_corerun = facts(|line| {
-            if line.starts_with("host.corerun") {
+            if line.starts_with("host.corerun") || line.starts_with("host.tfdotnet") {
                 None
             } else if line == "host.dotnet=yes" {
                 Some("host.dotnet=yes\nhost.inhouse=yes".into())
@@ -982,8 +1020,28 @@ mod tests {
             }
         });
         assert_eq!(status(&no_corerun, "Switch host"), Status::Warning);
-        let wrong_label = facts(|line| Some(line.replace("host.corerun-label=_", "host.corerun-label=System")));
+        let wrong_label = facts(|line| {
+            if line.starts_with("host.tfdotnet") { None } else { Some(line.replace("host.corerun-label=_", "host.corerun-label=System")) }
+        });
         assert_eq!(status(&wrong_label, "Switch host"), Status::Warning);
+    }
+
+    #[test]
+    fn a_tfdotnet_view_host_with_the_floor_label_passes() {
+        let view = facts(|line| if line.starts_with("host.corerun") { None } else { Some(line.into()) });
+        assert_eq!(status(&view, "Switch host"), Status::Passed);
+        let package_only = facts(|line| {
+            if line.starts_with("host.corerun") {
+                None
+            } else if line == "host.tfdotnet-view=yes" {
+                Some("host.tfdotnet-package=yes".into())
+            } else if line.starts_with("host.tfdotnet-view-label") {
+                None
+            } else {
+                Some(line.into())
+            }
+        });
+        assert_eq!(status(&package_only, "Switch host"), Status::Warning);
     }
 
     #[test]
@@ -1158,7 +1216,13 @@ mod tests {
     fn the_script_is_valid_shell() {
         let script = script();
         assert!(std::process::Command::new("sh").args(["-n", "-c", &script]).status().unwrap().success());
-        for host in ["/usr/share/dotnet.tizen/netcoreapp/corerun", "/usr/bin/dotnet-inhouse", "/usr/bin/dotnet", "/lib/ld-linux.so.3"] {
+        for host in [
+            "/run/tizenforge-root-view/tfdotnet",
+            "/usr/share/dotnet.tizen/netcoreapp/corerun",
+            "/usr/bin/dotnet-inhouse",
+            "/usr/bin/dotnet",
+            "/lib/ld-linux.so.3",
+        ] {
             assert!(script.contains(&format!("[ -x {host} ]")), "{host}");
         }
         let status = root_status_script();

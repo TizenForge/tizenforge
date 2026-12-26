@@ -20,7 +20,7 @@ For SSH (Root), Firewall or full setup with root, use `tizenforge check --root`.
 | Area | Evidence and limits |
 | --- | --- |
 | Android apps | SmartTube ran on the test TV. Most app tests did not include signing in. Google Play Services and 64-bit-only builds are unsupported. |
-| Launcher alone | With System removed, switching Home in both directions and updating Launcher worked. Launcher opened after a restart. After a stop, it reopened with one press of Home. Home control uses the TizenForge root TFR1 helper when root is available. Without root, System uses the redirect method. |
+| Launcher alone | With System removed, switching Home in both directions and updating Launcher worked. Launcher opened after a restart. After a stop, it reopened with one press of Home. Home control uses the TizenForge root TFR1 helper when root is available. Without root, the Home key opens Samsung Home. |
 | Check | A check over SDB ran the probe app and removed it. The probe checked the libraries and functions of Rust programs and TV facts such as firmware, free space and the .NET runtime. A unit test covers failure of root alone. |
 | SSH installation | The interactive accept and cancel paths and the noninteractive prompt path were tested on the TV. |
 | Full setup | On the tested firmware versions, a second setup kept installed packages and restored the missing strace package. Newer firmware blocks the SDK command shell, so TizenForge uses SSH (Root) for file reads and commands. |

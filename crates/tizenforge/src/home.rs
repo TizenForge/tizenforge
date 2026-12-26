@@ -4,7 +4,7 @@ use crate::paths::{APPS_RW, HOME_HELPER_DIR, ROOT_HELPER_DIR};
 use crate::session::{Host, quote as q};
 use rand_core::{OsRng, RngCore};
 use serde_json::Value;
-use tizenforge_root_core::bootstrap::{Runtime, parse_apphost_version, select_runtime};
+use tizenforge_root_core::bootstrap::Runtime;
 
 fn split_exit_marker(output: &str) -> (String, Option<i32>) {
     let mut body = String::new();
@@ -31,19 +31,21 @@ pub(crate) fn detect_runtime(host: &dyn Host) -> Result<Runtime> {
         return crate::runtime::parse_listing(&body)
             .ok_or_else(|| Error::message("the TV has no supported .NET runtime for the Home helper"));
     }
-    if code == Some(127) || body.contains("not found") {
-        return Err(Error::message("the TV has no /usr/bin/dotnet"));
-    }
-    if code != Some(255) || !body.contains(crate::runtime::LIST_FAILURE) {
+    let missing = code == Some(127) || body.contains("not found");
+    if !missing && (code != Some(255) || !body.contains(crate::runtime::LIST_FAILURE)) {
         return Err(Error::message("cannot determine the .NET runtime on the TV: dotnet --list-runtimes failed"));
     }
     let probe = host.read(crate::runtime::FALLBACK_PROBE)?;
+    if let Some(runtime) = crate::runtime::parse_fallback(&probe) {
+        return Ok(runtime);
+    }
+    if missing {
+        return Err(Error::message("the TV has no /usr/bin/dotnet"));
+    }
     if !crate::runtime::fallback_readable(&probe) {
         return Err(Error::message("cannot determine the .NET runtime on the TV: the active runtime files are not readable"));
     }
-    let name = crate::runtime::fallback_path(&probe).rsplit('/').next().unwrap_or("");
-    let (major, minor) = parse_apphost_version(name).ok_or_else(|| Error::message("cannot determine the .NET runtime on the TV"))?;
-    select_runtime(&[(major, minor)]).ok_or_else(|| Error::message("the TV has no supported .NET runtime for the Home helper"))
+    Err(Error::message("the TV has no supported .NET runtime for the Home helper"))
 }
 
 const HOME_CONTROL: &str = include_str!("home_control.py");
@@ -436,6 +438,7 @@ mod tests {
         commands: std::cell::RefCell<Vec<String>>,
         output: String,
         runtime: String,
+        fallback: String,
         corerun: bool,
         root: bool,
     }
@@ -447,6 +450,7 @@ mod tests {
                 commands: Default::default(),
                 output: String::new(),
                 runtime: RUNTIME_PROBE.to_string(),
+                fallback: String::new(),
                 corerun: true,
                 root: false,
             }
@@ -490,6 +494,9 @@ mod tests {
             }
             if script.contains("--list-runtimes") {
                 return Ok(self.runtime.clone());
+            }
+            if script.contains("printf 'path=%s") {
+                return Ok(self.fallback.clone());
             }
             Ok(String::new())
         }
@@ -606,5 +613,16 @@ mod tests {
         };
         let error = detect_runtime(&host).unwrap_err().to_string();
         assert_eq!(error, "the TV has no /usr/bin/dotnet");
+    }
+
+    #[test]
+    fn a_missing_dotnet_still_finds_the_runtime_folder() {
+        let host = MockHost {
+            corerun: false,
+            runtime: "sh: /usr/bin/dotnet: not found\n__tizenforge_exit:127\n".to_string(),
+            fallback: "path=/usr/share/dotnet.tizen/6.0.9\nreadable=1\n".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(detect_runtime(&host).unwrap(), Runtime::Net6);
     }
 }
