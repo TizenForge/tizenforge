@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tizenforge_root_tizen3::{APPCMD_PREFIX, Config, PayloadFile, Tizen3, Transport};
+use tizenforge_root_tizen3::{APPCMD_PREFIX, AssetFile, Config, Tizen3, Transport};
 use tizenforge_sdb::SdbStreamEvent;
 use tizenforge_setup_plan::{
     Action, Autostart, DeviceInfo, Flow, PackageFact, Plan, Resolution, Step, TrustedKeys, condition_holds, installed_satisfies, resolve,
@@ -543,10 +543,10 @@ impl Executor<'_> {
     fn install_chain(&mut self) -> Result<String> {
         let tfhost = asset(ROOT_HOST_BINARY)?;
         let library = asset(ROOT_SERVICE_LIBRARY)?;
-        let payload =
-            [PayloadFile::new(ROOT_HOST_BINARY, tfhost).with_mode(0o755), PayloadFile::new(ROOT_SERVICE_LIBRARY, library).with_mode(0o644)];
+        let assets =
+            [AssetFile::new(ROOT_HOST_BINARY, tfhost).with_mode(0o755), AssetFile::new(ROOT_SERVICE_LIBRARY, library).with_mode(0o644)];
         println!("  Staging the root helper with SDB appcmd and starting TFR1…");
-        let report = self.client.install_root_chain(&payload).map_err(Error::message)?;
+        let report = self.client.install_root_chain(&assets).map_err(Error::message)?;
         for warning in &report.warnings {
             println!("  {} {warning}", super::ui::warning());
         }

@@ -162,8 +162,8 @@
           };
           assets = pkgs.runCommand "tizenforge-assets" { } ''
             mkdir -p $out
-            cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
-            cp ${rootPackages.root-payload}/libtfloader.so $out/
+            cp ${rootPackages.root-assets}/TizenForge.Loader.dll $out/
+            cp ${rootPackages.root-assets}/libtfloader.so $out/
             cp ${loaderPackages.native-host}/bin/tfhost $out/
             cp ${rootPackages.root-service-tizen3}/libtizenforge_root_service.so $out/
             cp ${probe}/io.github.tizenforge.probe.tpk $out/probe.tpk
