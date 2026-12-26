@@ -270,6 +270,10 @@ impl UserSession {
 }
 
 impl Host for UserSession {
+    fn host(&self) -> &str {
+        &self.host
+    }
+
     fn run(&self, script: &str, timeout: u64, check: bool) -> Result<String> {
         let output = root::user_execute(&self.host, script, timeout.min(300))?;
         if check && output.code != 0 {
@@ -320,6 +324,10 @@ impl Host for UserSession {
 
 /// TV operations used by the commands and the state code.
 pub trait Host {
+    /// Returns the TV address when the host knows it.
+    fn host(&self) -> &str {
+        ""
+    }
     /// Runs a shell script. A nonzero exit code is an error when `check` is true.
     fn run(&self, script: &str, timeout: u64, check: bool) -> Result<String>;
     /// Copies a remote file to a local path and returns its digest.
@@ -358,6 +366,10 @@ pub trait Host {
 }
 
 impl Host for Session {
+    fn host(&self) -> &str {
+        &self.host
+    }
+
     fn run(&self, script: &str, timeout: u64, check: bool) -> Result<String> {
         Session::run(self, script, timeout, check)
     }

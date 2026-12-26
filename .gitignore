@@ -5,4 +5,5 @@ result-*
 /.env
 /target
 /probe/target
+/restart/target
 __pycache__/

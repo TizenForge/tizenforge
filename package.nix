@@ -20,6 +20,7 @@ rustPlatform.buildRustPackage {
       ./Cargo.toml
       ./Cargo.lock
       ./rustfmt.toml
+      ./setup-plan.json
       ./crates
     ];
   };

@@ -1,0 +1,28 @@
+[package]
+name = "tizenforge-setup-plan"
+description = "Signed setup plan format and reference executor for TizenForge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tizenforge_setup_plan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tizenforge-setup-plan"
+path = "src/bin/setup-plan.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+hex.workspace = true
+p12-keystore.workspace = true
+rsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

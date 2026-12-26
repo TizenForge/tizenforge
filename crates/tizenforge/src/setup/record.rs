@@ -17,6 +17,9 @@ pub struct Record {
     /// The first 16 hex digits of the SHA-256 of the DUID, so that a record never applies to another TV.
     #[serde(default)]
     pub tv: Option<String>,
+    /// The setup plan flow that this record belongs to. `None` is the flow of Tizen 4 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<String>,
     #[serde(default)]
     pub info: Option<super::tv::TvInfo>,
     /// The optional packages that the user selected.

@@ -1,0 +1,32 @@
+{
+  "schema": "tizenforge-setup-plan",
+  "schema_version": 1,
+  "plan_version": "conformance-unknown-action",
+  "publisher": "TizenForge Test",
+  "generated_at": "2026-12-26T00:00:00Z",
+  "recovery": {
+    "teardown": "cli-and-package-ui",
+    "deep_recovery": "cli-and-package-ui"
+  },
+  "packages": [],
+  "features": [],
+  "flows": [
+    {
+      "id": "example-flow",
+      "title": "Example flow",
+      "description": "A flow with an action that this schema version does not know.",
+      "compatibility": {
+        "min_tizen": "4.0",
+        "architectures": ["armv7"]
+      },
+      "store_policy": "supported",
+      "steps": [
+        {
+          "id": "future",
+          "title": "Run a future action",
+          "action": {"type": "future-action", "target": "unknown"}
+        }
+      ]
+    }
+  ]
+}

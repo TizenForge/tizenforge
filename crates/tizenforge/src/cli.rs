@@ -339,6 +339,11 @@ pub enum Commands {
         #[arg(hide_possible_values = true)]
         shell: clap_complete::Shell,
     },
+    /// Verify a signed TizenForge setup plan.
+    SetupPlan {
+        /// The signed setup plan envelope file
+        envelope: String,
+    },
 }
 
 /// The command line with the grouped index as its help.
@@ -390,7 +395,14 @@ pub fn require_host() -> Result<String> {
 
 // A log that follows takes the lock for each read, so other commands can use the TV between the reads.
 fn needs_lock(command: &Commands) -> bool {
-    !matches!(command, Commands::Lock { .. } | Commands::Ssh { .. } | Commands::Completions { .. } | Commands::Log { follow: true, .. })
+    !matches!(
+        command,
+        Commands::Lock { .. }
+            | Commands::Ssh { .. }
+            | Commands::Completions { .. }
+            | Commands::Log { follow: true, .. }
+            | Commands::SetupPlan { .. }
+    )
 }
 
 pub fn dispatch(args: Args) -> Result<i32> {
@@ -419,7 +431,17 @@ fn install_session(root: Root) -> Result<Session> {
         Err(missing) if !crate::setup::ui::interactive() => return Err(missing),
         Err(_) => first_host()?,
     };
-    if root.root { Ok(Session::with_root(host)) } else { Ok(Session::new(host)) }
+    if root.root {
+        return Ok(Session::with_root(host));
+    }
+    if crate::setup::tizen3::is_tizen3(&host) {
+        let session = Session::with_root(host);
+        if !session.has_root()? {
+            return Err(Error::message("Tizen 3 needs root to install packages. Run `tizenforge setup` first"));
+        }
+        return Ok(session);
+    }
+    Ok(Session::new(host))
 }
 
 /// Asks for the address of the TV and checks that the TV can run TizenForge. It saves only the address of a TV that passes.
@@ -427,8 +449,12 @@ fn first_host() -> Result<String> {
     let host = crate::setup::resolve_host(None)?;
     let session = Session::new(host.clone());
     crate::setup::check_link(&host, &session)?;
-    eprintln!("Checking the TV over SDB. TizenForge installs a probe app briefly and removes it.");
-    let mut findings = check::run(&session);
+    let mut findings = if crate::setup::tizen3::is_tizen3(&host) {
+        crate::setup::tizen3::checks(&host, false)
+    } else {
+        eprintln!("Checking the TV over SDB. TizenForge installs a probe app briefly and removes it.");
+        check::run(&session)
+    };
     findings.retain(|finding| finding.status != check::Status::NotChecked);
     check::eprint(&findings);
     check::require(&findings)?;
@@ -632,6 +658,30 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             clap_complete::generate(shell, &mut command(), "tizenforge", &mut std::io::stdout());
             Ok(0)
         }
+        Commands::SetupPlan { envelope } => {
+            let bytes = fs::read(&envelope)?;
+            let trusted = tizenforge_setup_plan::TrustedKeys::tizenforge_developer();
+            let verified = tizenforge_setup_plan::verify_envelope_bytes(&bytes, &trusted)
+                .map_err(|error| Error::message(format!("invalid setup plan: {error}")))?;
+            let plan = verified.plan();
+            println!("Plan {} from {} signed by {}", plan.plan_version, plan.publisher, verified.key_id());
+            for flow in &plan.flows {
+                let range = match &flow.compatibility.max_tizen_exclusive {
+                    Some(max) => format!("{} to before {max}", flow.compatibility.min_tizen),
+                    None => format!("{} or later", flow.compatibility.min_tizen),
+                };
+                println!(
+                    "Flow {}: Tizen {range} on {:?}, store={}, host_only={}, steps={}",
+                    flow.id,
+                    flow.compatibility.architectures,
+                    flow.store_policy.as_str(),
+                    flow.host_only,
+                    flow.steps.len()
+                );
+            }
+            println!("Recovery: teardown {}, deep recovery {}", plan.recovery.teardown, plan.recovery.deep_recovery);
+            Ok(0)
+        }
         Commands::Status { output } => {
             let status = crate::status::read(&rooted()?)?;
             output.print(&status, || status.summary())?;
@@ -642,7 +692,9 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             let session = if root.root { Session::with_root(address.clone()) } else { Session::new(address.clone()) };
             crate::setup::check_link(&address, &session)?;
             crate::config::save_host(&address)?;
-            let findings = check::run_with_root(&session, root.root);
+            let tizen3 = crate::setup::tizen3::is_tizen3(&address);
+            let findings =
+                if tizen3 { crate::setup::tizen3::checks(&address, root.root) } else { check::run_with_root(&session, root.root) };
             println!("Checked the TV at {address}:");
             println!();
             check::print(&findings);

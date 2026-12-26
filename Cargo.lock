@@ -1698,7 +1698,9 @@ dependencies = [
  "tempfile",
  "tizenforge-apk-wrapper",
  "tizenforge-root-core",
+ "tizenforge-root-tizen3",
  "tizenforge-sdb",
+ "tizenforge-setup-plan",
  "zip",
 ]
 
@@ -1733,12 +1735,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-root-reconcile"
+version = "0.2.0"
+
+[[package]]
+name = "tizenforge-root-tizen3"
+version = "0.2.0"
+dependencies = [
+ "tizenforge-root-reconcile",
+]
+
+[[package]]
 name = "tizenforge-sdb"
 version = "0.2.0"
 dependencies = [
  "base64",
  "libc",
  "rand_core 0.6.4",
+]
+
+[[package]]
+name = "tizenforge-setup-plan"
+version = "0.2.3"
+dependencies = [
+ "clap",
+ "hex",
+ "p12-keystore",
+ "rsa 0.10.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

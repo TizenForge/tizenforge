@@ -241,8 +241,13 @@ pub(crate) fn enable_boot_services(host: &dyn Host, package: &str) -> Result<()>
     set_service_flags(host, &services)
 }
 
-fn prepare_data_dir(host: &dyn Host, package: &str) -> Result<()> {
-    let path = format!("{}/{package}/data", crate::paths::APPS_RW);
+fn is_tizen3(host: &dyn Host) -> bool {
+    host.read("cat /etc/os-release 2>/dev/null").is_ok_and(|text| crate::setup::tizen3::is_tizen3_text(&text))
+}
+
+fn prepare_data_dir(host: &dyn Host, package: &str, tizen3: bool) -> Result<()> {
+    let home = if tizen3 { "/opt/usr/home/owner/apps_rw" } else { crate::paths::APPS_RW };
+    let path = format!("{home}/{package}/data");
     host.run(
         &format!(
             "mkdir -p {0} && chown owner:system_share {0} && chmod 2755 {0} && chsmack -a {1} {0}",
@@ -375,6 +380,7 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
         return Err(Error::message(format!("unknown package type: {}", path.display())));
     }
     let root = host.has_root()?;
+    let tizen3 = root && is_tizen3(host);
     let apps = manifest_apps(path)?;
     let app = apps.iter().min_by_key(|app| app.service).expect("manifest_apps returns at least one app");
     let package = app.package.clone();
@@ -388,16 +394,29 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
         }
         autostart = choose_autostart(&package, &services, &state, root, options)?;
     }
-    let remote = format!("{INSTALL_DIR}/{package}.{kind}");
     let data = signed_bytes(path, options.sign_dir)?;
-    host.push_to_sdk_tmp(&data, &remote, 0o644)?;
-    let out = host.sdb_service(&format!("shell:0 vd_appinstall {} {}", q(&app_id), q(&remote)), 300);
-    // SDB cannot delete a file, but an empty file in its place frees the space. The install result does not depend on it.
-    let _ = host.push_to_sdk_tmp(b"", &remote, 0o644);
-    let out = out?;
-    if !out.contains("install completed") {
-        return Err(install_error(&out));
-    }
+    let out = if tizen3 {
+        // Tizen 3 rejects owner installs, so the root pkgcmd installs the package over SSH (Root).
+        let remote = format!("/tmp/tizenforge-{package}.{kind}");
+        host.push(&data, &remote, 0o644)?;
+        let out = host.run(&format!("/usr/bin/pkgcmd -i -t {kind} -p {} < /dev/null 2>&1", q(&remote)), 330, false)?;
+        let _ = host.run(&format!("rm -f {}", q(&remote)), 30, false);
+        if !pkgmgr_has(host, &package)? {
+            return Err(Error::message(format!("pkgcmd failed: {}", tail_chars(out.trim(), 500))));
+        }
+        out
+    } else {
+        let remote = format!("{INSTALL_DIR}/{package}.{kind}");
+        host.push_to_sdk_tmp(&data, &remote, 0o644)?;
+        let out = host.sdb_service(&format!("shell:0 vd_appinstall {} {}", q(&app_id), q(&remote)), 300);
+        // SDB cannot delete a file, but an empty file in its place frees the space. The install result does not depend on it.
+        let _ = host.push_to_sdk_tmp(b"", &remote, 0o644);
+        let out = out?;
+        if !out.contains("install completed") {
+            return Err(install_error(&out));
+        }
+        out
+    };
     // Installing SSH (Root) ends its own service, which is the transport for root commands.
     if root && package == "io.github.tizenforge.sshd.root" {
         if let Some(service) = apps.iter().find(|app| app.service) {
@@ -416,11 +435,12 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
             ));
         }
     }
-    if root {
+    if root && !tizen3 {
+        let remote = format!("{INSTALL_DIR}/{package}.{kind}");
         let _ = host.run(&format!("rm -f {}", q(&remote)), 60, false);
     }
     if root && apps.iter().any(|app| app.service) {
-        prepare_data_dir(host, &package)?;
+        prepare_data_dir(host, &package, tizen3)?;
     }
     if autostart {
         set_service_flags(host, &services)?;
@@ -525,6 +545,16 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
 }
 
 fn remove_package(host: &dyn Host, package: &str, root: bool) -> Result<String> {
+    if root && is_tizen3(host) {
+        if !pkgmgr_has(host, package)? {
+            return Err(Error::message(format!("{package} is not installed")));
+        }
+        let out = host.run(&format!("/usr/bin/pkgcmd -u -n {} < /dev/null 2>&1", q(package)), 330, false)?;
+        if pkgmgr_has(host, package)? {
+            return Err(Error::message(format!("pkgcmd failed: {}", tail_chars(out.trim(), 500))));
+        }
+        return Ok(last_lines(&out));
+    }
     let error = match was_uninstall(host, package) {
         Ok(out) => return Ok(out),
         Err(error) => error,
@@ -661,6 +691,7 @@ mod tests {
         readback: String,
         state: String,
         root: bool,
+        tizen3: bool,
         service_fails: bool,
     }
 
@@ -674,6 +705,7 @@ mod tests {
                 readback: "org.example.boot.svc|true|true\n".to_string(),
                 state: "home=org.example.home\nend=\n".to_string(),
                 root: true,
+                tizen3: false,
                 service_fails: false,
             }
         }
@@ -718,12 +750,14 @@ mod tests {
         }
 
         fn read(&self, script: &str) -> Result<String> {
-            let output = if script.contains("services-off") {
+            let output = if script.contains("os-release") {
+                if self.tizen3 { "VERSION_ID=\"3.0.0\"\n".to_string() } else { String::new() }
+            } else if script.contains("services-off") {
                 self.state.clone()
             } else if script.contains("startup-home") {
                 "home=org.example.home\n".to_string()
             } else if script.contains("select 1 from package_info") {
-                self.run(script, 0, false)?
+                if self.tizen3 { "1".to_string() } else { self.run(script, 0, false)? }
             } else if script.contains("/opt/usr/apps/org.example.boot/tizen-manifest.xml") {
                 BOOT_TPK.to_string()
             } else {
@@ -995,6 +1029,24 @@ mod tests {
             host.service_calls.borrow().as_slice(),
             &[("shell:0 vd_appinstall org.example.one.main /home/owner/share/tmp/sdk_tools/tmp/org.example.one.tpk".to_string(), 300)]
         );
+    }
+
+    #[test]
+    fn a_tizen_3_package_installs_with_root_pkgcmd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = package(tmp.path(), "a.tpk", &[("tizen-manifest.xml", TPK), SIGNED[0], SIGNED[1]]);
+        let mut host = MockHost::new(&[]);
+        host.tizen3 = true;
+        let result = install_package(&host, &path, &ON).map(|(out, _)| out);
+        assert!(result.is_ok(), "{result:?}");
+        let scripts = host.scripts();
+        assert!(
+            scripts.iter().any(|script| { script.contains("/usr/bin/pkgcmd -i -t tpk -p /tmp/tizenforge-org.example.one.tpk") }),
+            "{scripts:?}"
+        );
+        assert!(scripts.iter().any(|script| script.contains("rm -f /tmp/tizenforge-org.example.one.tpk")), "{scripts:?}");
+        assert!(scripts.iter().any(|script| script.contains("/opt/usr/home/owner/apps_rw/org.example.one/data")), "{scripts:?}");
+        assert!(host.service_calls.borrow().is_empty());
     }
 
     #[test]

@@ -1,0 +1,601 @@
+{
+  "schema": "tizenforge-setup-plan",
+  "schema_version": 1,
+  "plan_version": "2026-12-26.1",
+  "publisher": "TizenForge",
+  "generated_at": "2026-12-26T00:00:00Z",
+  "recovery": {
+    "teardown": "cli-and-package-ui",
+    "deep_recovery": "cli-and-package-ui"
+  },
+  "packages": [
+    {
+      "name": "root",
+      "id": "io.github.tizenforge.root",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/root/releases/download/v0.2.0/io.github.tizenforge.root.tpk"
+      },
+      "sha256": "3cdb9e7d86d0a2ca5391f7dd980a92816663e4a7d73b9cdfde3ad1db9ad71773",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "provides": ["root"]
+    },
+    {
+      "name": "system",
+      "id": "io.github.tizenforge.system",
+      "version": "0.2.3",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/system/releases/download/v0.2.3/io.github.tizenforge.system.tpk"
+      },
+      "sha256": "307691e18cc40d1ec2c0d3905aad987f5f568186801e680221773add5ff27f4e",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "provides": ["system"]
+    },
+    {
+      "name": "system-root",
+      "id": "io.github.tizenforge.system.root",
+      "version": "0.2.3",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/system/releases/download/v0.2.3/io.github.tizenforge.system.root.tpk"
+      },
+      "sha256": "9fe7d673f134fb024231dde2269f614f2b508d71c8fe6d1117b964b61dc1cc82",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_root": true,
+      "requires_system": true,
+      "requires": ["system"]
+    },
+    {
+      "name": "launcher",
+      "id": "io.github.tizenforge.launcher",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/launcher/releases/download/v0.2.0/io.github.tizenforge.launcher.tpk"
+      },
+      "sha256": "274959c8257072fd3cd6c00629ad3e62c30d9747b191d39e7c3d286cb75db083",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_system": true,
+      "requires": ["system"]
+    },
+    {
+      "name": "ssh-root",
+      "id": "io.github.tizenforge.sshd.root",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/sshd/releases/download/v0.2.0/io.github.tizenforge.sshd.root.tpk"
+      },
+      "sha256": "1e2419eaf3701a369e8f551b496920853bcf00343c372250c19cb9bd1db2b750",
+      "min_tizen": "3.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_root": true,
+      "optional": true
+    },
+    {
+      "name": "python3",
+      "id": "io.github.tizenforge.sshd.tools.python3",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/sshd/releases/download/v0.2.0/io.github.tizenforge.sshd.tools.python3.tpk"
+      },
+      "sha256": "cbc969b66644769106519337f97fcb53fbe7bdcda860c1fdee0c371b7109974e",
+      "min_tizen": "3.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_any": ["ssh-root", "ssh-user"],
+      "optional": true,
+      "tool": true
+    },
+    {
+      "name": "strace",
+      "id": "io.github.tizenforge.sshd.tools.strace",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/sshd/releases/download/v0.2.0/io.github.tizenforge.sshd.tools.strace.tpk"
+      },
+      "sha256": "f70bd76f960d6896aa5e794ccacc30640c1d6837c28c6ec065e7cd8e13cdc1ae",
+      "min_tizen": "3.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_any": ["ssh-root", "ssh-user"],
+      "optional": true,
+      "tool": true
+    },
+    {
+      "name": "firewall",
+      "id": "io.github.tizenforge.firewall",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/firewall/releases/download/v0.2.0/io.github.tizenforge.firewall.tpk"
+      },
+      "sha256": "4fe326f5026ff53e65fd356742ff4aeb50df5aa37e258b1f6eda27432e3d3414",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "requires_root": true,
+      "optional": true
+    },
+    {
+      "name": "ssh-user",
+      "id": "io.github.tizenforge.sshd.user",
+      "version": "0.2.0",
+      "source": {
+        "type": "url",
+        "url": "https://github.com/TizenForge/sshd/releases/download/v0.2.0/io.github.tizenforge.sshd.user.tpk"
+      },
+      "sha256": "1993d3c7b5107ed23c24dbab6b2fe44380bc8818e9867cc9fdb610b9f839b436",
+      "min_tizen": "4.0",
+      "architectures": ["armv7", "aarch64"],
+      "optional": true
+    }
+  ],
+  "features": [
+    {
+      "id": "core",
+      "title": "Core TizenForge apps",
+      "description": "Install TizenForge Root, System, System (Root) and Launcher.",
+      "packages": ["root", "system", "system-root", "launcher"]
+    },
+    {
+      "id": "ssh-root",
+      "title": "SSH (Root)",
+      "description": "Install TizenForge SSH (Root) with root shells on port 22 and the development tools.",
+      "packages": ["ssh-root", "python3", "strace"],
+      "requires": ["root"]
+    },
+    {
+      "id": "tizen3-ssh-root",
+      "title": "SSH (Root) for Tizen 3",
+      "description": "Root-first Tizen 3 setup installs SSH (Root) and the development tools.",
+      "packages": ["ssh-root", "python3", "strace"]
+    },
+    {
+      "id": "standard",
+      "title": "Standard setup",
+      "description": "Core apps, SSH (Root) and the development tools.",
+      "includes": ["core", "ssh-root"]
+    },
+    {
+      "id": "firewall",
+      "title": "Firewall",
+      "description": "Install TizenForge Firewall. Only the apps that you allow get network access.",
+      "packages": ["firewall"],
+      "requires": ["root"],
+      "optional": true
+    },
+    {
+      "id": "ssh-user",
+      "title": "SSH (User)",
+      "description": "Install TizenForge SSH (User) with SFTP on port 2222 and the development tools.",
+      "packages": ["ssh-user", "python3", "strace"],
+      "optional": true
+    },
+    {
+      "id": "full",
+      "title": "Full setup",
+      "description": "Core apps, SSH (Root), Firewall, SSH (User) and the development tools.",
+      "includes": ["standard", "firewall", "ssh-user"]
+    }
+  ],
+  "flows": [
+    {
+      "id": "tizen-4-plus",
+      "title": "Set up Tizen 4 or later",
+      "description": "Preflight, root bootstrap with a user-confirmed restart, System, Launcher, SSH and Home.",
+      "compatibility": {
+        "min_tizen": "4.0",
+        "architectures": ["armv7", "aarch64"]
+      },
+      "store_policy": "supported",
+      "default_features": ["standard"],
+      "steps": [
+        {
+          "id": "preflight",
+          "title": "Check the TV, Developer Mode, SDB, certificates, free space and root state",
+          "action": {
+            "type": "preflight",
+            "checks": [
+              {"check": "device-info"},
+              {"check": "compatibility"},
+              {"check": "developer-mode"},
+              {"check": "sdb"},
+              {"check": "certificates"},
+              {"check": "free-space", "min_bytes": 268435456},
+              {"check": "installed-packages"},
+              {"check": "root-state"},
+              {"check": "tfr1-state"},
+              {"check": "probe"},
+              {"check": "home-app"}
+            ]
+          }
+        },
+        {
+          "id": "install-root",
+          "title": "Install TizenForge Root",
+          "action": {"type": "install-package", "package": "root", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "verify-root-package",
+          "title": "Verify TizenForge Root",
+          "action": {"type": "verify-package", "package": "root"},
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "launch-root-bootstrap",
+          "title": "Launch the hidden TizenForge Root bootstrap app",
+          "action": {"type": "launch-app", "app_id": "io.github.tizenforge.root.bootstrap", "hidden": true},
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "wait-root-hook",
+          "title": "Wait for the root hook result",
+          "action": {"type": "wait", "seconds": 10, "reason": "Wait for the TizenForge Root boot hook result."},
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "restart-for-root",
+          "title": "Ask the user to restart the TV",
+          "action": {
+            "type": "require-restart",
+            "reason": "Restart the TV to activate the TizenForge Root boot hook. Setup never restarts the TV by itself."
+          },
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "verify-root-service",
+          "title": "Verify the TFR1 root service after the restart",
+          "action": {"type": "verify-root-service", "timeout_seconds": 90},
+          "when": {"type": "package-selected", "package": "root"}
+        },
+        {
+          "id": "install-system",
+          "title": "Install TizenForge System",
+          "action": {"type": "install-package", "package": "system", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "system"}
+        },
+        {
+          "id": "verify-system-package",
+          "title": "Verify TizenForge System",
+          "action": {"type": "verify-package", "package": "system"},
+          "when": {"type": "package-selected", "package": "system"}
+        },
+        {
+          "id": "install-system-root",
+          "title": "Install TizenForge System (Root)",
+          "action": {"type": "install-package", "package": "system-root", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "system-root"}
+        },
+        {
+          "id": "verify-system-root-package",
+          "title": "Verify TizenForge System (Root)",
+          "action": {"type": "verify-package", "package": "system-root"},
+          "when": {"type": "package-selected", "package": "system-root"}
+        },
+        {
+          "id": "install-launcher",
+          "title": "Install TizenForge Launcher",
+          "action": {"type": "install-package", "package": "launcher", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "launcher"}
+        },
+        {
+          "id": "verify-launcher-package",
+          "title": "Verify TizenForge Launcher",
+          "action": {"type": "verify-package", "package": "launcher"},
+          "when": {"type": "package-selected", "package": "launcher"}
+        },
+        {
+          "id": "install-ssh-root",
+          "title": "Install TizenForge SSH (Root)",
+          "action": {"type": "install-package", "package": "ssh-root", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "verify-ssh-root-package",
+          "title": "Verify TizenForge SSH (Root)",
+          "action": {"type": "verify-package", "package": "ssh-root"},
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "ssh-root-pairing",
+          "title": "Pair the TV with TizenForge SSH (Root)",
+          "action": {
+            "type": "user-action",
+            "id": "ssh-root-pairing",
+            "kind": "ssh-pairing",
+            "prompt": "Open TizenForge SSH (Root) on the TV and pair this TV with the TV-Store app."
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "start-ssh-root",
+          "title": "Start TizenForge SSH (Root)",
+          "action": {
+            "type": "start-service",
+            "package": "ssh-root",
+            "service": "io.github.tizenforge.sshd.root.service"
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "verify-ssh-root-service",
+          "title": "Verify SSH (Root) on port 22",
+          "action": {
+            "type": "verify-service",
+            "package": "ssh-root",
+            "service": "io.github.tizenforge.sshd.root.service",
+            "port": 22,
+            "login": "root",
+            "timeout_seconds": 30
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "install-python3",
+          "title": "Install Python 3 for TizenForge SSH",
+          "action": {"type": "install-package", "package": "python3", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "python3"}
+        },
+        {
+          "id": "verify-python3-package",
+          "title": "Verify Python 3",
+          "action": {"type": "verify-package", "package": "python3"},
+          "when": {"type": "package-selected", "package": "python3"}
+        },
+        {
+          "id": "install-strace",
+          "title": "Install strace for TizenForge SSH",
+          "action": {"type": "install-package", "package": "strace", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "strace"}
+        },
+        {
+          "id": "verify-strace-package",
+          "title": "Verify strace",
+          "action": {"type": "verify-package", "package": "strace"},
+          "when": {"type": "package-selected", "package": "strace"}
+        },
+        {
+          "id": "set-home-startup",
+          "title": "Make Startup the Home app",
+          "action": {"type": "set-home", "app_id": "io.github.tizenforge.system.startup"},
+          "when": {
+            "type": "all",
+            "conditions": [
+              {"type": "package-selected", "package": "system"},
+              {"type": "package-selected", "package": "launcher"}
+            ]
+          }
+        },
+        {
+          "id": "verify-home-startup",
+          "title": "Verify that Startup is the Home app",
+          "action": {"type": "verify-home", "app_id": "io.github.tizenforge.system.startup"},
+          "when": {
+            "type": "all",
+            "conditions": [
+              {"type": "package-selected", "package": "system"},
+              {"type": "package-selected", "package": "launcher"}
+            ]
+          }
+        },
+        {
+          "id": "install-firewall",
+          "title": "Install TizenForge Firewall",
+          "action": {"type": "install-package", "package": "firewall", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "firewall"}
+        },
+        {
+          "id": "verify-firewall-package",
+          "title": "Verify TizenForge Firewall",
+          "action": {"type": "verify-package", "package": "firewall"},
+          "when": {"type": "package-selected", "package": "firewall"}
+        },
+        {
+          "id": "install-ssh-user",
+          "title": "Install TizenForge SSH (User)",
+          "action": {"type": "install-package", "package": "ssh-user", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "ssh-user"}
+        },
+        {
+          "id": "verify-ssh-user-package",
+          "title": "Verify TizenForge SSH (User)",
+          "action": {"type": "verify-package", "package": "ssh-user"},
+          "when": {"type": "package-selected", "package": "ssh-user"}
+        },
+        {
+          "id": "ssh-user-pairing",
+          "title": "Pair the TV with TizenForge SSH (User)",
+          "action": {
+            "type": "user-action",
+            "id": "ssh-user-pairing",
+            "kind": "ssh-pairing",
+            "prompt": "Open TizenForge SSH (User) on the TV and pair this TV with the TV-Store app."
+          },
+          "when": {"type": "package-selected", "package": "ssh-user"}
+        },
+        {
+          "id": "start-ssh-user",
+          "title": "Start TizenForge SSH (User)",
+          "action": {
+            "type": "start-service",
+            "package": "ssh-user",
+            "service": "io.github.tizenforge.sshd.user.service"
+          },
+          "when": {"type": "package-selected", "package": "ssh-user"}
+        },
+        {
+          "id": "verify-ssh-user-service",
+          "title": "Verify SSH (User) on port 2222",
+          "action": {
+            "type": "verify-service",
+            "package": "ssh-user",
+            "service": "io.github.tizenforge.sshd.user.service",
+            "port": 2222,
+            "login": "owner",
+            "timeout_seconds": 30
+          },
+          "when": {"type": "package-selected", "package": "ssh-user"}
+        }
+      ]
+    },
+    {
+      "id": "tizen-3-host",
+      "title": "Set up Tizen 3 from the host PC",
+      "description": "Host-only Tizen 3 setup: SDB appcmd, systemd user unit, jpmsd and rootd, TFR1, read-only vfs binds, then SSH (Root).",
+      "compatibility": {
+        "min_tizen": "3.0",
+        "max_tizen_exclusive": "4.0",
+        "architectures": ["armv7", "aarch64"]
+      },
+      "store_policy": "redirect-to-cli",
+      "host_only": true,
+      "capabilities": ["root", "tfr1"],
+      "default_features": ["tizen3-ssh-root"],
+      "steps": [
+        {
+          "id": "preflight",
+          "title": "Check the TV, Developer Mode, SDB, certificates, free space and root state",
+          "action": {
+            "type": "preflight",
+            "checks": [
+              {"check": "device-info"},
+              {"check": "compatibility"},
+              {"check": "developer-mode"},
+              {"check": "sdb"},
+              {"check": "certificates"},
+              {"check": "free-space", "min_bytes": 268435456},
+              {"check": "installed-packages"},
+              {"check": "root-state"},
+              {"check": "tfr1-state"},
+              {"check": "probe"}
+            ]
+          }
+        },
+        {
+          "id": "tizen3-sdb-appcmd",
+          "title": "Stage the root helper with SDB appcmd",
+          "action": {
+            "type": "host-only",
+            "operation": "sdb-appcmd",
+            "description": "Transfer the root helper and run it with SDB appcmd.",
+            "parameters": {"target": "root-helper"}
+          }
+        },
+        {
+          "id": "tizen3-systemd-user-unit",
+          "title": "Install the rootinject systemd user unit",
+          "action": {
+            "type": "host-only",
+            "operation": "install-systemd-user-unit",
+            "description": "Install and enable rootinject.service for the owner user.",
+            "parameters": {"service": "rootinject.service"}
+          }
+        },
+        {
+          "id": "tizen3-jpmsd-rootd",
+          "title": "Start root through jpmsd and rootd",
+          "action": {
+            "type": "host-only",
+            "operation": "jpmsd-rootd",
+            "description": "Use jpmsd and rootd to start a root process."
+          }
+        },
+        {
+          "id": "tizen3-tfr1",
+          "title": "Start the TFR1 native root service",
+          "action": {
+            "type": "host-only",
+            "operation": "start-tfr1",
+            "description": "Start the TFR1 native root service."
+          }
+        },
+        {
+          "id": "tizen3-vfs-binds",
+          "title": "Bind the read-only vfs directories",
+          "action": {
+            "type": "host-only",
+            "operation": "bind-readonly-vfs",
+            "description": "Bind the read-only vfs directories so the runtime libraries load."
+          }
+        },
+        {
+          "id": "install-ssh-root",
+          "title": "Install TizenForge SSH (Root) with root pkgcmd",
+          "action": {"type": "install-package", "package": "ssh-root", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "verify-ssh-root-package",
+          "title": "Verify TizenForge SSH (Root)",
+          "action": {"type": "verify-package", "package": "ssh-root"},
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "install-python3",
+          "title": "Install Python 3 for TizenForge SSH",
+          "action": {"type": "install-package", "package": "python3", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "python3"}
+        },
+        {
+          "id": "verify-python3-package",
+          "title": "Verify Python 3",
+          "action": {"type": "verify-package", "package": "python3"},
+          "when": {"type": "package-selected", "package": "python3"}
+        },
+        {
+          "id": "install-strace",
+          "title": "Install strace for TizenForge SSH",
+          "action": {"type": "install-package", "package": "strace", "autostart": "on"},
+          "when": {"type": "package-selected", "package": "strace"}
+        },
+        {
+          "id": "verify-strace-package",
+          "title": "Verify strace",
+          "action": {"type": "verify-package", "package": "strace"},
+          "when": {"type": "package-selected", "package": "strace"}
+        },
+        {
+          "id": "copy-ssh-keys",
+          "title": "Copy the host public keys to SSH (Root)",
+          "action": {
+            "type": "host-only",
+            "operation": "copy-ssh-keys",
+            "description": "Add the selected PC public keys to the authorized_keys file of SSH (Root).",
+            "parameters": {"package": "ssh-root"}
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "start-ssh-root",
+          "title": "Start TizenForge SSH (Root)",
+          "action": {
+            "type": "start-service",
+            "package": "ssh-root",
+            "service": "io.github.tizenforge.sshd.root.service"
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        },
+        {
+          "id": "verify-ssh-root-service",
+          "title": "Verify SSH (Root) on port 22",
+          "action": {
+            "type": "verify-service",
+            "package": "ssh-root",
+            "service": "io.github.tizenforge.sshd.root.service",
+            "port": 22,
+            "login": "root",
+            "timeout_seconds": 30
+          },
+          "when": {"type": "package-selected", "package": "ssh-root"}
+        }
+      ]
+    }
+  ]
+}

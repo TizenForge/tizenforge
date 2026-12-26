@@ -37,4 +37,6 @@ tempfile.workspace = true
 zip.workspace = true
 tizenforge-apk-wrapper.workspace = true
 tizenforge-root-core.workspace = true
+tizenforge-root-tizen3.workspace = true
 tizenforge-sdb.workspace = true
+tizenforge-setup-plan.workspace = true

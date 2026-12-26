@@ -1,0 +1,56 @@
+{
+  "schema": "tizenforge-setup-plan",
+  "schema_version": 1,
+  "plan_version": "conformance-missing-capability",
+  "publisher": "TizenForge Test",
+  "generated_at": "2026-12-26T00:00:00Z",
+  "recovery": {
+    "teardown": "cli-and-package-ui",
+    "deep_recovery": "cli-and-package-ui"
+  },
+  "packages": [
+    {
+      "name": "needs-root",
+      "id": "org.example.needs.root",
+      "version": "1.0.0",
+      "source": {
+        "type": "url",
+        "url": "https://example.invalid/org.example.needs.root.tpk"
+      },
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "architectures": ["armv7"],
+      "requires_root": true
+    }
+  ],
+  "features": [
+    {
+      "id": "default",
+      "title": "Default",
+      "description": "Select a package that needs root without a root provider.",
+      "packages": ["needs-root"]
+    }
+  ],
+  "flows": [
+    {
+      "id": "example-flow",
+      "title": "Example flow",
+      "description": "A flow that cannot run without a root capability.",
+      "compatibility": {
+        "min_tizen": "4.0",
+        "architectures": ["armv7"]
+      },
+      "store_policy": "supported",
+      "default_features": ["default"],
+      "steps": [
+        {
+          "id": "preflight",
+          "title": "Check the device",
+          "action": {
+            "type": "preflight",
+            "checks": [{"check": "device-info"}]
+          }
+        }
+      ]
+    }
+  ]
+}

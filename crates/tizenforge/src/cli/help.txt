@@ -34,6 +34,7 @@ Development
   log          Read app or system logs (root)
   vconf        Read or change TV settings (root)
   lock         Reserve the TV while a command runs
+  setup-plan   Verify a signed setup plan
 
 Help
   report       Save a diagnostic report for an issue

@@ -188,6 +188,18 @@ The SSH tools come from the release of TizenForge SSH, and `--from-source` build
 
 Setup installs a package again only when the version on the TV is different.
 
+## Signed setup plan
+
+The repository publishes `setup-plan.json`, a signed plan of the package releases, features, compatibility rules and ordered setup steps. The CLI and TV-Store use the same plan and the same action vocabulary. The plan keeps release facts, order, restart steps and post-install actions. Package presentation and app-local facts stay in the package manifests.
+
+Verify the shipped plan on the PC with:
+
+```sh
+tizenforge setup-plan setup-plan.json
+```
+
+The TV-Store path runs the Tizen 4+ flow with a user-confirmed restart and resume. It refuses Tizen 3 setup and tells the user to run the CLI. Teardown and deep recovery stay with the CLI and the package UIs. Read [Signed setup plan](setup-plan.md) for the envelope, signature, action vocabulary, executor contract and conformance tests.
+
 ## Connection problems
 
 When the connection fails, setup names the cause:

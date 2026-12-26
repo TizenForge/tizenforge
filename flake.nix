@@ -137,10 +137,35 @@
             service = true;
             nodisplay = true;
           };
+          # Only for tests of setup and teardown. It is not in the assets, so no release has it.
+          restart = loader.lib.nativeApp {
+            crate = ./restart;
+            inherit platform;
+            prefix = "io.github.tizenforge";
+            id = "dev.restart";
+            name = "TizenForge Restart (Development)";
+            service = true;
+            onBoot = true;
+            autoRestart = true;
+            nodisplay = true;
+            context = "root";
+            extraApps = [
+              {
+                appId = "io.github.tizenforge.dev.restart.now";
+                name = "Restart Now";
+                service = true;
+                nodisplay = true;
+                shared = true;
+                library = "libtizenforge_restart.so";
+              }
+            ];
+          };
           assets = pkgs.runCommand "tizenforge-assets" { } ''
             mkdir -p $out
             cp ${rootPackages.root-payload}/TizenForge.Loader.dll $out/
             cp ${rootPackages.root-payload}/libtfloader.so $out/
+            cp ${loaderPackages.native-host}/bin/tfhost $out/
+            cp ${rootPackages.root-service-tizen3}/libtizenforge_root_service.so $out/
             cp ${probe}/io.github.tizenforge.probe.tpk $out/probe.tpk
             cp ${teardown}/io.github.tizenforge.teardown.tpk $out/teardown.tpk
             mkdir -p $out/sign
@@ -168,6 +193,7 @@
             assets
             probe
             teardown
+            restart
             ;
           tizenforge = packageWith { };
           tizenforge-static = pkgs.callPackage ./static.nix {
@@ -190,6 +216,7 @@
             assets
             probe
             teardown
+            restart
             tizenforge
             tizenforge-static
             ;
@@ -211,6 +238,7 @@
             inherit
               probe
               teardown
+              restart
               tizenforge
               tizenforge-static
               tizenforge-clippy

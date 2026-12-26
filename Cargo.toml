@@ -20,6 +20,7 @@ libc = "0.2"
 regex = "1"
 roxmltree = "0.21"
 p12-keystore = "0.4"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -27,7 +28,9 @@ sha2 = "0.10"
 tempfile = "3"
 tizenforge-apk-wrapper = { git = "https://github.com/TizenForge/apk-wrapper.git" }
 tizenforge-root-core = { path = "../root/crates/tizenforge-root-core" }
+tizenforge-root-tizen3 = { path = "../root/crates/tizenforge-root-tizen3" }
 tizenforge-sdb = { path = "../sdb/crates/tizenforge-sdb" }
+tizenforge-setup-plan = { path = "crates/tizenforge-setup-plan" }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

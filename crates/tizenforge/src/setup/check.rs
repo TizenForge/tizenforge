@@ -96,6 +96,8 @@ impl Finding {
             "Switch host" => ("Root helper", "Only root can fail because of this. Test it with `tizenforge check --root`"),
             "ELF loader" => ("Rust programs", REPORT),
             ROOT => ("Root access", RESTART),
+            "TFR1" => ("TFR1 root service", "Run `tizenforge setup` on the Tizen 3 TV"),
+            "Probe" => ("Probe app", "Tizen 3 does not use the probe app"),
             name => (name, REPORT),
         }
     }
@@ -683,6 +685,14 @@ fn root(host: &dyn Host, requested: bool) -> Finding {
 
 /// Stops an install on a TV that cannot run it, and shows only the warnings that matter for the package.
 pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
+    if host.read("cat /etc/os-release 2>/dev/null").is_ok_and(|text| super::tizen3::is_tizen3_text(&text)) {
+        let findings = super::tizen3::checks(host.host(), false);
+        require(&findings)?;
+        for finding in findings.iter().filter(|finding| finding.status == Status::Warning) {
+            eprintln!("tizenforge: {}", finding.text);
+        }
+        return Ok(());
+    }
     let findings = run_for(host, package.name == "atl", false, false);
     require(&findings)?;
     let untested = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Warning);

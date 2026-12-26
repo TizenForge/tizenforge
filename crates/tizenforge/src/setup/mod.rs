@@ -7,6 +7,7 @@ pub mod probe;
 pub mod record;
 pub mod source;
 mod teardown;
+pub mod tizen3;
 pub mod tv;
 pub mod ui;
 
@@ -981,6 +982,9 @@ fn recorded_optional(record: &Record) -> Vec<String> {
 }
 
 fn complete(record: &Record) -> bool {
+    if record.flow.as_deref() == Some(tizen3::FLOW_ID) {
+        return tizen3::record_complete(record);
+    }
     plan(&recorded_optional(record), false, !record.no_root)
         .iter()
         .all(|step| record.last(&step.id()).is_some_and(|entry| matches!(entry.state, State::Done | State::Accepted)))
@@ -1432,7 +1436,9 @@ pub(crate) fn wait_root_restart(host: &Session) -> Result<()> {
 fn validate_options(options: &Options) -> Result<()> {
     if let Some(names) = &options.optional {
         for name in names {
-            manifest::find(name).map_err(|error| Error::usage(error.to_string()))?;
+            if !tizen3::is_feature_name(name) {
+                manifest::find(name).map_err(|error| Error::usage(error.to_string()))?;
+            }
         }
     }
     if let Some(missing) = options.ssh_keys.iter().flatten().find(|file| !file.is_file()) {
@@ -1444,6 +1450,10 @@ fn validate_options(options: &Options) -> Result<()> {
 /// Runs the setup. In a terminal it waits for the restart of the TV and continues. Returns the exit code.
 pub fn setup(address: String, options: &Options) -> Result<i32> {
     validate_options(options)?;
+    let explicit_tizen3 = options.optional.as_ref().is_some_and(|names| names.iter().any(|name| name == "tizen3-ssh-root"));
+    if explicit_tizen3 || tizen3::is_tizen3(&address) {
+        return tizen3::setup(address, options);
+    }
     let mut address = address;
     let mut continued = false;
     let mut keys = None;

@@ -1,0 +1,67 @@
+{
+  "schema": "tizenforge-setup-plan",
+  "schema_version": 1,
+  "plan_version": "conformance-conflict",
+  "publisher": "TizenForge Test",
+  "generated_at": "2026-12-26T00:00:00Z",
+  "recovery": {
+    "teardown": "cli-and-package-ui",
+    "deep_recovery": "cli-and-package-ui"
+  },
+  "packages": [
+    {
+      "name": "app",
+      "id": "org.example.app",
+      "version": "1.0.0",
+      "source": {
+        "type": "url",
+        "url": "https://example.invalid/org.example.app.tpk"
+      },
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "architectures": ["armv7"],
+      "conflicts": ["other"]
+    },
+    {
+      "name": "other",
+      "id": "org.example.other",
+      "version": "1.0.0",
+      "source": {
+        "type": "url",
+        "url": "https://example.invalid/org.example.other.tpk"
+      },
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "architectures": ["armv7"]
+    }
+  ],
+  "features": [
+    {
+      "id": "default",
+      "title": "Default",
+      "description": "Select two conflicting packages.",
+      "packages": ["app", "other"]
+    }
+  ],
+  "flows": [
+    {
+      "id": "example-flow",
+      "title": "Example flow",
+      "description": "A flow that selects conflicting packages.",
+      "compatibility": {
+        "min_tizen": "4.0",
+        "architectures": ["armv7"]
+      },
+      "store_policy": "supported",
+      "default_features": ["default"],
+      "steps": [
+        {
+          "id": "preflight",
+          "title": "Check the device",
+          "action": {
+            "type": "preflight",
+            "checks": [{"check": "device-info"}]
+          }
+        }
+      ]
+    }
+  ]
+}

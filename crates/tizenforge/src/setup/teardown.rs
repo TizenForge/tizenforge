@@ -342,6 +342,9 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
 
 pub fn teardown(address: String, all: bool, dry_run: bool, yes: bool, apps: bool) -> Result<i32> {
     let record = Record::load(&address)?.unwrap_or_default();
+    if record.flow.as_deref() == Some(super::tizen3::FLOW_ID) || super::tizen3::is_tizen3(&address) {
+        return super::tizen3::teardown(address, all, dry_run, yes, apps);
+    }
     let open = record.changes_to_revert();
     let root_session = Session::with_root(address.clone());
     check_link(&address, &root_session)?;
