@@ -245,6 +245,8 @@ fn is_tizen3(host: &dyn Host) -> bool {
     host.read("cat /etc/os-release 2>/dev/null").is_ok_and(|text| crate::setup::tizen3::is_tizen3_text(&text))
 }
 
+const PKGCMD_RC: &str = "tizenforge-pkgcmd-rc=";
+
 fn prepare_data_dir(host: &dyn Host, package: &str, tizen3: bool) -> Result<()> {
     let home = if tizen3 { "/opt/usr/home/owner/apps_rw" } else { crate::paths::APPS_RW };
     let path = format!("{home}/{package}/data");
@@ -399,8 +401,9 @@ pub fn install_package(host: &dyn Host, path: &Path, options: &Options) -> Resul
         // Tizen 3 rejects owner installs, so the root pkgcmd installs the package over SSH (Root).
         let remote = format!("/tmp/tizenforge-{package}.{kind}");
         host.push(&data, &remote, 0o644)?;
-        let out = host.run(&format!("/usr/bin/pkgcmd -i -t {kind} -p {} < /dev/null 2>&1", q(&remote)), 330, false)?;
+        let out = pkgcmd(host, &format!("-i -t {kind} -p {}", q(&remote)));
         let _ = host.run(&format!("rm -f {}", q(&remote)), 30, false);
+        let out = out?;
         if !pkgmgr_has(host, &package)? {
             return Err(Error::message(format!("pkgcmd failed: {}", tail_chars(out.trim(), 500))));
         }
@@ -544,12 +547,22 @@ pub fn uninstall(host: &dyn Host, package: &str) -> Result<String> {
     Ok(out)
 }
 
+/// Runs `pkgcmd` with root. A failed update keeps the old version, so the package database does not show the failure.
+fn pkgcmd(host: &dyn Host, arguments: &str) -> Result<String> {
+    let out = host.run(&format!("/usr/bin/pkgcmd {arguments} < /dev/null 2>&1; echo {PKGCMD_RC}$?"), 330, false)?;
+    let (text, code) = out.rsplit_once(PKGCMD_RC).unwrap_or((&out, ""));
+    if code.trim() != "0" || text.contains("val[fail]") {
+        return Err(Error::message(format!("pkgcmd failed: {}", tail_chars(text.trim(), 500))));
+    }
+    Ok(text.to_string())
+}
+
 fn remove_package(host: &dyn Host, package: &str, root: bool) -> Result<String> {
     if root && is_tizen3(host) {
         if !pkgmgr_has(host, package)? {
             return Err(Error::message(format!("{package} is not installed")));
         }
-        let out = host.run(&format!("/usr/bin/pkgcmd -u -n {} < /dev/null 2>&1", q(package)), 330, false)?;
+        let out = pkgcmd(host, &format!("-u -n {}", q(package)))?;
         if pkgmgr_has(host, package)? {
             return Err(Error::message(format!("pkgcmd failed: {}", tail_chars(out.trim(), 500))));
         }
@@ -693,6 +706,7 @@ mod tests {
         root: bool,
         tizen3: bool,
         service_fails: bool,
+        pkgcmd: &'static str,
     }
 
     impl MockHost {
@@ -707,6 +721,7 @@ mod tests {
                 root: true,
                 tizen3: false,
                 service_fails: false,
+                pkgcmd: "key[end] val[ok]\ntizenforge-pkgcmd-rc=0\n",
             }
         }
 
@@ -724,7 +739,7 @@ mod tests {
             if script.contains("select app_id, app_onboot") {
                 return Ok(self.readback.clone());
             }
-            Ok(String::new())
+            Ok(if script.starts_with("/usr/bin/pkgcmd") { self.pkgcmd.to_string() } else { String::new() })
         }
 
         fn pull(&self, _remote: &str, _local: &str) -> Result<String> {
@@ -1047,6 +1062,20 @@ mod tests {
         assert!(scripts.iter().any(|script| script.contains("rm -f /tmp/tizenforge-org.example.one.tpk")), "{scripts:?}");
         assert!(scripts.iter().any(|script| script.contains("/opt/usr/home/owner/apps_rw/org.example.one/data")), "{scripts:?}");
         assert!(host.service_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_tizen_3_update_is_an_error_when_the_old_version_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = package(tmp.path(), "a.tpk", &[("tizen-manifest.xml", TPK), SIGNED[0], SIGNED[1]]);
+        for output in ["error\ntizenforge-pkgcmd-rc=1\n", "key[end] val[fail]\ntizenforge-pkgcmd-rc=0\n", "the connection ended"] {
+            let mut host = MockHost::new(&[]);
+            host.tizen3 = true;
+            host.pkgcmd = output;
+            let error = install_package(&host, &path, &ON).map(|(out, _)| out).unwrap_err();
+            assert!(error.to_string().starts_with("pkgcmd failed"), "{error}");
+            assert!(host.scripts().iter().any(|script| script.contains("rm -f /tmp/tizenforge-org.example.one.tpk")));
+        }
     }
 
     #[test]
