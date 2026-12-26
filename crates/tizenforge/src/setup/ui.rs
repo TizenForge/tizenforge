@@ -1,6 +1,5 @@
 //! The questions and the progress lines of setup. All output is plain lines, so that a screen reader can read it.
 
-use super::manifest::Package;
 use crate::error::{Error, Result};
 use std::io::{BufRead, IsTerminal, Write};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -134,23 +133,6 @@ impl Drop for Heartbeat {
     }
 }
 
-/// Reads the numbers or the names of the offered packages.
-pub fn parse_selection(answer: &str, offered: &[&Package]) -> std::result::Result<Vec<String>, String> {
-    let mut selected: Vec<String> = Vec::new();
-    for word in answer.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|word| !word.is_empty()) {
-        let word = word.to_ascii_lowercase();
-        let package = match word.parse::<usize>() {
-            Ok(number) => number.checked_sub(1).and_then(|index| offered.get(index)),
-            Err(_) => offered.iter().find(|package| package.name == word),
-        };
-        let package = package.ok_or_else(|| format!("{word} is not in the list. Type numbers from 1 to {}.", offered.len()))?;
-        if !selected.contains(&package.name) {
-            selected.push(package.name.clone());
-        }
-    }
-    Ok(selected)
-}
-
 /// Reads the numbers or the file names of the offered SSH public keys. An empty answer selects all.
 pub fn parse_key_selection(answer: &str, offered: &[std::path::PathBuf]) -> std::result::Result<Vec<std::path::PathBuf>, String> {
     let words: Vec<&str> = answer.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|word| !word.is_empty()).collect();
@@ -173,42 +155,9 @@ pub fn parse_key_selection(answer: &str, offered: &[std::path::PathBuf]) -> std:
     Ok(selected)
 }
 
-/// Asks for a selection of the offered packages.
-pub fn select(offered: &[&Package]) -> Result<Vec<String>> {
-    println!();
-    if let [package] = offered {
-        println!("Setup can also install {}: {}.", package.title, package.about);
-        let yes = super::yes_no(&format!("Install {}?", package.title), false)?;
-        return Ok(if yes { vec![package.name.clone()] } else { Vec::new() });
-    }
-    println!("Setup can also install:");
-    for (index, package) in offered.iter().enumerate() {
-        println!("  {}. {}: {}.", index + 1, package.title, package.about);
-    }
-    println!("Type the numbers that you want, for example 1 2. Press Enter for none.");
-    loop {
-        match parse_selection(&ask("Packages:")?, offered) {
-            Ok(selected) => return Ok(selected),
-            Err(text) => println!("{text}"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::manifest::manifest;
-
-    #[test]
-    fn a_selection_has_numbers_or_names() {
-        let offered: Vec<&Package> = manifest().packages.iter().filter(|package| package.optional).collect();
-        assert_eq!(parse_selection("", &offered).unwrap(), Vec::<String>::new());
-        assert_eq!(parse_selection("2, 1 2", &offered).unwrap(), [offered[1].name.clone(), offered[0].name.clone()]);
-        assert_eq!(parse_selection("ATL", &offered).unwrap(), ["atl"]);
-        for wrong in ["0", "99", "1 nothing", "-1"] {
-            assert!(parse_selection(wrong, &offered).is_err(), "{wrong}");
-        }
-    }
 
     #[test]
     fn a_key_selection_has_numbers_and_file_names() {

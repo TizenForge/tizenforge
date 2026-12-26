@@ -29,30 +29,30 @@ Setup has three parts:
 1. It connects to the TV on port 26101, reads the model, the Tizen version and the firmware (`info`), and prepares root (`root-access`). The first run installs the root packages over SDB and sets Startup as the boot Home app. Then you must restart the TV once, and setup opens TizenForge Root on the TV, which also asks for the restart. In a terminal, setup waits for the restart and continues by itself; without a terminal, it ends before the restart and you run the same command again. After the restart, setup finishes root setup. It copies your SSH public keys, so there is no pairing step. When the connection fails, setup names the cause and the fix, and you can try again or type another address. See [Connection problems](#connection-problems).
    Before it uses root, setup does the SDB checks of `tizenforge check` that need no app: the SDB services and the installer. This step installs nothing. After the questions and the confirmation, setup installs the probe app through SDB, runs it and removes it again before the package steps. The probe app loads the system libraries and functions of TizenForge apps in the owner context, and it reads TV facts that SDB cannot read. If the probe app fails, setup stops before it installs any TizenForge package. When SSH (Root) works, `tizenforge check --root` tests the full list over SSH. A firmware build newer than 2026-11, a wrong clock and standby only give a warning. A failed check shows how to correct the problem.
    The Root app selects the installation method for the TV. A build before 2026-11 uses the archive or debug menu method. Firmware in the physmap allowlist uses physmap. Other firmware uses the SDB sync race as the fallback. The archive, debug menu and physmap methods run as root and save the vendor boot hook backup. If a selected method fails, the app tries the SDB sync race.
-2. It asks for the optional packages and for the public keys. Then it shows the steps and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
-3. It does the steps without more questions, unless a step fails. A long step prints a line every 30 seconds.
+2. It shows what it installs, asks for the public keys and asks before it starts. On the first run with root, this happens before the restart, so setup needs no more answers after it.
+3. It does the steps without more questions, unless a step fails. A long step and the wait for the restart print a line every 30 seconds.
 
 With root, the third part has these steps, in this order:
 
 1. `root`, `system`, `system-root`, `launcher`: install TizenForge Root, TizenForge System, its root helpers and Launcher. System also works without `system-root`, with [these limits](https://github.com/TizenForge/system#root-helpers).
 2. `ssh-root`, `python3`, `strace`: install SSH (Root) and the development tools. tizenforge uses SSH (Root) for root commands, and the Home helper needs Python 3.
 3. `home`: make Startup the Home app. Startup opens the Launcher.
-4. The optional packages that you select.
+4. The optional packages that you select with `--with`.
 
-The plan shows the packages that are already on the TV in one line. `--dry-run` shows each step.
+The first setup with root shows a short summary. A later plan shows the packages that are already on the TV in one line. `--dry-run` shows each step.
 
-Setup asks about these packages:
+Setup does not ask about optional packages. It names these two at the end:
 
-- `firewall` is TizenForge Firewall. Only the apps that you allow get network access. It needs root.
-- `ssh-user` is SSH (User), an SSH server with SFTP on port 2222, for development. Its shells run as `owner`, without root. `tizenforge install ssh-user` also installs it.
+- `firewall` is TizenForge Firewall. Only the apps that you allow get network access. It needs root. `tizenforge install firewall` installs it.
+- `ssh-user` is SSH (User), an SSH server with SFTP on port 2222, for development. Its shells run as `owner`, without root. `tizenforge install ssh-user` installs it.
 
-Type their numbers or names, for example `1 2`. For a script, `--with firewall,ssh-user` selects packages without a question, and `--with none` selects no more packages. `--with` also accepts the packages that setup does not ask about:
+To install them during setup, use `--with firewall,ssh-user`. `--with` also accepts these packages:
 
-- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` installs it when it is missing, so setup does not ask about it.
+- `atl` is the ATL runtime for Android apps. `tizenforge install app.apk` installs it when it is missing.
 - `python3` and `strace` are the development tools for SSH sessions. Setup installs them with each SSH package. To remove one, run for example `tizenforge uninstall strace`.
 - `ssh-root` is SSH (Root), the SSH server on port 22. Its shells run as `root` and have full control of the TV. A setup with root always installs it.
 
-To add packages later, run `tizenforge setup` again, or for example `tizenforge setup --with firewall`. The packages of the earlier setup stay selected.
+To add packages later, run for example `tizenforge setup --with firewall`. The packages of the earlier setup stay selected.
 
 Setup copies the public keys in `~/.ssh` (`id_ed25519.pub`, `id_ecdsa.pub`, `id_rsa.pub`) to SSH (Root) and SSH (User). In a terminal, it lists the keys before the first step and asks for their numbers, for example `1 2`. Press Enter for all keys. When no key exists, setup shows the `ssh-keygen` command and offers to create a key. For a script, `--ssh-key FILE` selects a public key file without a question. After setup, run `tizenforge ssh --root` or `tizenforge ssh --user`.
 
@@ -60,7 +60,7 @@ A new SSH package has a new host key. When setup installs an SSH package, it rem
 
 Setup does not offer the [add-ons](https://github.com/TizenForge/addons). Their README shows how to install one with `--with`.
 
-`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and it adds no optional package unless `--with` names it.
+`--dry-run` shows the steps and does nothing on the TV. `--yes` answers the questions: it starts without a confirmation and uses all public keys that it finds.
 
 ## Set up from a script or an agent
 
@@ -85,7 +85,7 @@ Without `--ssh-key`, setup copies all public keys that it finds in `~/.ssh`. The
 tizenforge setup --no-root
 ```
 
-This setup never uses root. It installs System and Launcher, and it asks only about `ssh-user`. SSH (User) brings the development tools `python3` and `strace`. Setup does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup, and setup opens the Launcher at the end. System can redirect the Home key to another app without root, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change).
+This setup never uses root. It installs System and Launcher. To add SSH (User), use `--with ssh-user`. SSH (User) brings the development tools `python3` and `strace`. Setup does not install `system-root`, so System has [these limits](https://github.com/TizenForge/system#root-helpers). Developer Mode must stay on, because System uses SDB for the installation of apps on the TV. Package version and service checks need SSH (Root). The Home app stays unchanged during setup, and setup opens the Launcher at the end. System can redirect the Home key to another app without root, see [Home change](https://github.com/TizenForge/system/blob/main/docs/home.md#home-change).
 
 - When a normal setup cannot get root, it offers `c` to continue without root. A script must give `--no-root`.
 - Startup starts the services. The TV itself does not start them at boot.
@@ -208,6 +208,12 @@ When the connection fails, setup names the cause:
 - The TV refuses the connection: Developer Mode is on, but the TV does not allow this PC. Enter the IP address of this PC as Host PC IP. Some apps set it to `127.0.0.1` or to another PC. Then restart the TV.
 - The TV answers, but it ends the SDB connection: another program or PC uses SDB, or the TV does not allow this PC. The TV allows only one SDB connection. Close Tizen Studio and other SDB programs, and run `sdb kill-server`.
 - With a right-to-left menu language, the TV can keep the Host PC IP in the reverse order, for example `2.2.0.192` for `192.0.2.2`. Set the menu language to English, and enter the address again.
+
+### Set up through a tunnel
+
+The address can be a tunnel on this PC, for example `127.0.0.1`. A setup without root needs only port 26101. A setup with root also needs port 22 of the TV, because it uses SSH (Root) after the restart. Setup stops before the installation when the tunnel does not forward port 22. Linux lets only root listen on port 22 by default. A route to the network of the TV, for example a VPN, needs no tunnel.
+
+### After a change of Developer Mode
 
 After a change of the Developer Mode settings, the TV needs a restart. Standby is not a restart.
 

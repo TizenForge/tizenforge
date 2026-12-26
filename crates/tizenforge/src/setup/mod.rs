@@ -21,7 +21,8 @@ use manifest::{Login, Package, manifest};
 use record::{Change, Record, State, StepRecord};
 use serde_json::Value;
 use source::Sources;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::Read;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use ui::{ask, count, interactive, yes_no};
@@ -69,7 +70,7 @@ pub fn state(address: &str) -> Result<SetupState> {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The optional packages. `None` asks the user, or selects none without a terminal.
+    /// The optional packages. `None` keeps the selection of the earlier setup.
     pub optional: Option<Vec<String>>,
     pub sources: Sources,
     pub dry_run: bool,
@@ -1010,18 +1011,6 @@ fn select_optional(options: &Options, record: &Record, root: bool) -> Result<Vec
                 selected.push(name.clone());
             }
         }
-        return Ok(selected);
-    }
-    // An interrupted setup continues with its selection.
-    let resumes = has_setup(record) && !complete(record);
-    if !interactive() || options.yes || resumes {
-        return Ok(selected);
-    }
-    let offered: Vec<&Package> =
-        manifest().packages.iter().filter(|package| package.ask && (root || !package.root) && !selected.contains(&package.name)).collect();
-    if !offered.is_empty() {
-        let added = ui::select(&offered)?;
-        selected.extend(added);
     }
     Ok(selected)
 }
@@ -1241,12 +1230,18 @@ fn next_steps(optional: &[String], root: bool) -> Vec<String> {
         lines.push("Open a shell:            tizenforge ssh --user".into());
     }
     lines.push("See what is installed:   tizenforge status".into());
-    lines.push(if root {
-        "Add a tool:              tizenforge setup".into()
-    } else {
-        "Add a tool:              tizenforge setup --no-root".into()
-    });
     lines.push("Remove TizenForge:       tizenforge teardown".into());
+    let mut extras = Vec::new();
+    if root && !has("firewall") {
+        extras.push("  Limit network access:  tizenforge install firewall".into());
+    }
+    if !has("ssh-user") {
+        extras.push("  SSH without root:      tizenforge install ssh-user".into());
+    }
+    if !extras.is_empty() {
+        lines.push("Optional extras:".into());
+        lines.append(&mut extras);
+    }
     lines
 }
 
@@ -1264,6 +1259,25 @@ fn bootstrap_steps(old: Vec<Step>) -> Vec<Step> {
     steps
 }
 
+/// The result of a first setup with root in a few lines. `--dry-run` shows each step.
+fn overview(optional: &[String], old: &[Step]) -> Vec<String> {
+    let line = |title: &str, about: &str| format!("- {title:<18}{about}");
+    let mut lines = vec![
+        line("Root and System", "the base for the TizenForge apps"),
+        line("Launcher", "the new Home screen"),
+        line("SSH (Root)", "a root shell from this PC, with python3 and strace"),
+    ];
+    let updates = old.iter().filter_map(|step| match step {
+        Step::Package(package) => Some(*package),
+        _ => None,
+    });
+    let extras = manifest().packages.iter().filter(|package| package.optional && !package.tool && package.name != "ssh-root");
+    for package in extras.filter(|package| optional.contains(&package.name) || updates.clone().any(|old| old.name == package.name)) {
+        lines.push(line(package.title.trim_start_matches("TizenForge "), &package.about));
+    }
+    lines
+}
+
 fn bootstrap(user: &Session, address: String, options: &Options, record: Record, keys: &mut Option<Vec<PathBuf>>) -> Result<Ended> {
     let mut old = Vec::new();
     for package in manifest().packages.iter().filter(|package| package.root && package.optional && package.ssh().is_none()) {
@@ -1272,18 +1286,18 @@ fn bootstrap(user: &Session, address: String, options: &Options, record: Record,
             old.push(step);
         }
     }
-    let steps = bootstrap_steps(old);
     // All questions come before the restart, so that setup can continue alone after it.
     let optional = select_optional(options, &record, true)?;
+    let overview = overview(&optional, &old);
+    let steps = bootstrap_steps(old);
     println!();
-    println!("Root is not set up yet, so setup has two parts with one restart of the TV between them.");
+    println!("Setup will install TizenForge with root:");
+    for line in overview {
+        println!("  {line}");
+    }
     println!();
-    println!("Before the restart:");
-    print_plan(&steps, &record, None);
-    println!();
-    println!("After the restart:");
+    println!("The TV must restart once. Setup tells you when, and then it continues.");
     let later: Vec<Step> = plan(&optional, options.ssh_keys.is_some(), true).into_iter().filter(|step| !steps.contains(step)).collect();
-    print_plan(&later, &record, None);
     println!();
     let all: Vec<Step> = steps.iter().chain(&later).copied().collect();
     *keys = select_keys(options, &all, &record)?;
@@ -1348,29 +1362,62 @@ const OLD_SSH_END: Duration = Duration::from_secs(20);
 const RESTART_WAIT: Duration = Duration::from_secs(30 * 60);
 /// The time from the first answer of the TV until Startup starts SSH (Root).
 const BOOT_WAIT: Duration = Duration::from_secs(4 * 60);
+/// The time between two progress lines while setup waits for the restart.
+const WAIT_NOTE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Port {
+    /// An SSH server answers.
     Open,
-    /// The TV is on, and nothing listens on the port.
+    /// The TV or the tunnel is on, and no SSH server answers.
     Closed,
     Silent,
 }
 
 /// Tests port 22 and not SDB, because the TV accepts one SDB connection and its own apps need it at the boot.
 fn ssh_port(address: &str) -> Port {
-    let Some(target) = (address, manifest::ROOT.port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()) else {
-        return Port::Silent;
-    };
+    (address, manifest::ROOT.port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()).map_or(Port::Silent, ssh_server)
+}
+
+fn ssh_server(target: SocketAddr) -> Port {
     match TcpStream::connect_timeout(&target, Duration::from_secs(2)) {
-        Ok(_) => Port::Open,
+        // An SSH tunnel accepts each connection, also when the TV is off. Only the banner proves a server.
+        Ok(mut stream) => {
+            let mut banner = [0; 4];
+            let read = stream.set_read_timeout(Some(Duration::from_secs(5))).and_then(|()| stream.read_exact(&mut banner));
+            if read.is_ok() && &banner == b"SSH-" { Port::Open } else { Port::Closed }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Port::Closed,
         Err(_) => Port::Silent,
     }
 }
 
-/// Waits until the TV goes away and SSH (Root) answers after that.
+/// Stops before the installation when the address is a tunnel on this PC that cannot reach SSH (Root).
+/// `new_root` is true when no SSH (Root) can run on the TV yet.
+pub(crate) fn require_root_port(address: &str, new_root: bool) -> Result<()> {
+    let port = manifest::ROOT.port;
+    let Some(target) = (address, port).to_socket_addrs().ok().and_then(|mut addresses| addresses.next()) else {
+        return Ok(());
+    };
+    if !target.ip().is_loopback() {
+        return Ok(());
+    }
+    if TcpStream::connect_timeout(&target, Duration::from_secs(2)).is_err() {
+        return Err(Error::message(format!(
+            "{address} is this PC, so the TV is behind a tunnel, and the tunnel does not forward port {port}. Setup with root needs SSH (Root) on port {port} of the TV. Forward ports 26101 and {port}, or use an address that reaches the TV directly. For a setup without root, use `tizenforge setup --no-root`"
+        )));
+    }
+    if new_root && ssh_server(target) == Port::Open {
+        return Err(Error::message(format!(
+            "port {port} of {address} belongs to another SSH server, and not to the TV. Setup with root needs SSH (Root) on port {port} of the TV. Forward this port to the TV, or use an address that reaches the TV directly"
+        )));
+    }
+    Ok(())
+}
+
+/// Waits until the TV restarts and SSH (Root) answers.
 ///
+/// A TV behind a tunnel never goes silent, so a server that starts to answer during the wait also proves the restart.
 /// `ready` can end the wait while the port of SSH (Root) is closed. `command` is the command that the user runs again.
 fn wait_restart(
     command: &str,
@@ -1381,11 +1428,25 @@ fn wait_restart(
 ) -> Result<()> {
     // One missed answer can be a Wi-Fi gap.
     let mut silent = 0;
+    let mut closed = false;
+    let mut note = WAIT_NOTE;
     while silent < 3 {
         if elapsed() > RESTART_WAIT {
             return Err(Error::message(format!("the TV did not restart. Restart it, then run `{command}` again")));
         }
-        silent = if port() == Port::Silent { silent + 1 } else { 0 };
+        match port() {
+            Port::Silent => silent += 1,
+            Port::Open if closed => return Ok(()),
+            Port::Open => silent = 0,
+            Port::Closed => {
+                closed = true;
+                silent = 0;
+            }
+        }
+        if elapsed() >= note {
+            eprintln!("  Still waiting for the restart after {}…", ui::duration(elapsed()));
+            note = elapsed() + WAIT_NOTE;
+        }
         sleep(Duration::from_secs(1));
     }
     eprintln!("  The TV is off. Waiting for its start…");
@@ -1412,6 +1473,10 @@ fn wait_restart(
         }
         if now > RESTART_WAIT {
             return Err(Error::message(format!("the TV did not start again. Turn it on, then run `{command}` again")));
+        }
+        if now >= note {
+            eprintln!("  Still waiting for the TV after {}…", ui::duration(now));
+            note = now + WAIT_NOTE;
         }
         sleep(Duration::from_secs(2));
     }
@@ -1468,6 +1533,7 @@ pub fn setup(address: String, options: &Options) -> Result<i32> {
                 println!();
                 // TizenForge Root shows the restart on the TV too.
                 show_app(&Session::new(address.clone()), ROOT_ID, ROOT_UI);
+                println!();
                 println!("Restart the TV now. {RESTART_STEPS}");
                 if !interactive() {
                     println!("Then run the same command again to finish the setup.");
@@ -1544,12 +1610,15 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     if options.no_root {
         println!("Reading the TV. Setup does not use root");
     } else {
-        println!("Getting root access");
+        println!("Checking root access");
     }
     let user = Session::new(address.clone());
     let session = Session::with_root(address.clone());
     let record = Record::load(&address)?.unwrap_or_default();
     let root = !options.no_root;
+    if root {
+        require_root_port(&address, false)?;
+    }
     // The first run of a setup with root has no root access yet. It installs every package over SDB as
     // owner, makes Startup the boot Home app and writes the boot script without root, and asks for one
     // restart. After the restart Startup starts SSH (Root), System (Root) and the other boot services,
@@ -1565,6 +1634,8 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
                 "the root service did not start after the restart. If the TV was only in standby, restart it. {RESTART_STEPS} Then run `tizenforge setup` again"
             )));
         }
+        require_root_port(&address, true)?;
+        println!("  {} Root is not set up yet", ui::warning());
         return bootstrap(&user, address, options, record, keys);
     }
     let mut run = Run {
@@ -1626,7 +1697,7 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     let optional = select_optional(options, &run.record, run.root)?;
     let steps = plan(&optional, options.ssh_keys.is_some(), run.root);
     println!();
-    println!("Setup will do these steps:");
+    println!("{}", if continued { "Setup continues with these steps:" } else { "Setup will do these steps:" });
     print_plan(&steps, &run.record, None);
     if !continued {
         run.keys = select_keys(options, &steps, &run.record)?;
@@ -1822,12 +1893,6 @@ mod tests {
         };
         assert!(select_optional(&options("firewall"), &Record::default(), false).is_err());
         assert_eq!(select_optional(&options("ssh-user"), &Record::default(), false).unwrap(), ["ssh-user"]);
-    }
-
-    #[test]
-    fn setup_asks_only_about_ssh_user_and_firewall() {
-        let asked: Vec<&str> = manifest().packages.iter().filter(|package| package.ask).map(|package| package.name.as_str()).collect();
-        assert_eq!(asked, ["firewall", "ssh-user"]);
     }
 
     #[test]
@@ -2079,9 +2144,41 @@ mod tests {
         use Port::{Closed, Open, Silent};
         assert!(restart(&[Closed, Silent, Closed, Silent, Silent, Silent, Silent, Closed, Open]).is_ok());
         assert!(restart(&[Open, Silent, Silent, Silent, Open]).is_ok(), "an SSH server from before the restart does not count");
+        assert!(restart(&[Closed, Closed, Open]).is_ok(), "a TV behind a tunnel never goes silent");
+        assert!(restart(&[Open]).unwrap_err().to_string().contains("did not restart"));
         assert!(restart(&[Closed]).unwrap_err().to_string().contains("did not restart"));
         assert!(restart(&[Silent]).unwrap_err().to_string().contains("did not start again"));
         assert!(restart(&[Silent, Silent, Silent, Closed]).unwrap_err().to_string().contains("only in standby"));
+    }
+
+    #[test]
+    fn only_an_ssh_banner_opens_the_port() {
+        let serve = |banner: &'static [u8]| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let target = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || std::io::Write::write_all(&mut listener.accept().unwrap().0, banner).unwrap());
+            let port = ssh_server(target);
+            server.join().unwrap();
+            port
+        };
+        assert_eq!(serve(b"SSH-2.0-test\r\n"), Port::Open);
+        assert_eq!(serve(b""), Port::Closed, "a tunnel to a TV that is off accepts and closes");
+    }
+
+    #[test]
+    fn the_overview_names_the_selected_packages() {
+        assert_eq!(overview(&[], &[]).len(), 3);
+        let lines = overview(&["firewall".into(), "python3".into()], &[Step::Package(package("firewall"))]);
+        assert_eq!(lines.len(), 4);
+        assert!(lines[3].starts_with("- Firewall "), "{lines:?}");
+    }
+
+    #[test]
+    fn the_next_steps_name_the_missing_extras() {
+        let all = next_steps(&[], true).join("\n");
+        assert!(all.contains("install firewall") && all.contains("install ssh-user"));
+        assert!(!next_steps(&[], false).join("\n").contains("firewall"), "Firewall needs root");
+        assert!(!next_steps(&["firewall".into(), "ssh-user".into()], true).join("\n").contains("Optional extras"));
     }
 
     #[test]

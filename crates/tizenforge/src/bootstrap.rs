@@ -373,6 +373,7 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
 /// Acquires root for `install` and returns a session that uses it over SSH. When the TV must restart, this waits for it.
 pub fn acquire_root_session(host: &str, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<Session> {
     let session = Session::with_root(host);
+    crate::setup::require_root_port(host, false)?;
     // The steps before and after the restart must use the same keys.
     let keys = if session.has_root()? { None } else { Some(choose_public_keys(ssh_keys, "root", ask_keys)?) };
     match acquire_root(&session, None, keys.as_deref(), false) {

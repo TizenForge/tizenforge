@@ -27,9 +27,6 @@ pub struct Package {
     /// The tag of the release without the `v`. The `.tpk` file can have another version.
     pub version: String,
     pub optional: bool,
-    /// Setup asks about this package. Only `--with` selects the other optional packages.
-    #[serde(default)]
-    pub ask: bool,
     /// A development tool for SSH sessions. Setup installs it with each SSH package.
     #[serde(default)]
     pub tool: bool,
@@ -39,7 +36,7 @@ pub struct Package {
     /// This package needs one of these optional packages, for example an SSH package for the SSH tools.
     #[serde(default)]
     pub requires: Vec<String>,
-    /// One line for the question of setup.
+    /// One line for the plan of setup.
     #[serde(default)]
     pub about: String,
 }
