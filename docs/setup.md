@@ -190,7 +190,7 @@ Setup installs a package again only when the version on the TV is different.
 
 ## Signed setup plan
 
-The repository publishes `setup-plan.json`, a signed plan of the package releases, features, compatibility rules and ordered setup steps. The CLI and TV-Store use the same plan and the same action vocabulary. The plan keeps release facts, order, restart steps and post-install actions. Package presentation and app-local facts stay in the package manifests.
+The repository publishes `setup-plan.json`, a signed plan of the package releases, features, compatibility rules and ordered setup steps. The public copy is at `https://raw.githubusercontent.com/TizenForge/tizenforge/main/setup-plan.json`. The CLI and TV-Store use the same plan and the same action vocabulary. The plan keeps release facts, order, restart steps and post-install actions. Package presentation and app-local facts stay in the package manifests.
 
 Verify the shipped plan on the PC with:
 

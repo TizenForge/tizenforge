@@ -4,7 +4,7 @@ A signed setup plan is the shared setup contract for the CLI and TV-Store. It pi
 
 ## Files
 
-- `setup-plan.json` is the shipped signed envelope. It sits at the repository root.
+- `setup-plan.json` is the shipped signed envelope. It sits at the repository root. The published copy is at `https://raw.githubusercontent.com/TizenForge/tizenforge/main/setup-plan.json`.
 - `crates/tizenforge-setup-plan/examples/setup-plan.payload.json` is the unsigned source payload of the shipped plan.
 - `crates/tizenforge-setup-plan/schema/setup-plan.schema.json` is the JSON schema version 1 of the payload.
 - `crates/tizenforge-setup-plan/keys/tizenforge-developer.der` is the embedded SPKI DER public key.
