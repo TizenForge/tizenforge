@@ -42,6 +42,8 @@ struct Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimeState {
     Supported,
+    /// It starts apps, but not the Home helper.
+    Old,
     Missing,
     Unavailable,
 }
@@ -263,9 +265,9 @@ fn parse_apphost_version(text: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// The .NET host of an app is a .NET Standard 2.0 library. Only the root helper needs a newer runtime.
-fn supported_version(major: u32) -> bool {
-    major >= 2
+/// The Home helper of the root setup is a program for .NET Core 3.1 or .NET 6. An app needs only .NET Standard 2.0.
+fn runs_home_helper(major: u32, minor: u32) -> bool {
+    (major, minor) == (3, 1) || major >= 6
 }
 
 fn runtime_state() -> RuntimeState {
@@ -279,9 +281,9 @@ fn runtime_state() -> RuntimeState {
         && fs::metadata(directory.join("libcoreclr.so")).is_ok()
         && fs::metadata(directory.join("System.Private.CoreLib.dll")).is_ok()
         && let Some(name) = directory.file_name().and_then(|name| name.to_str())
-        && let Some((major, _)) = parse_apphost_version(name)
+        && let Some((major, minor)) = parse_apphost_version(name)
     {
-        return if supported_version(major) { RuntimeState::Supported } else { RuntimeState::Missing };
+        return if runs_home_helper(major, minor) { RuntimeState::Supported } else { RuntimeState::Old };
     }
     if fs::metadata(DOTNET).is_ok() { RuntimeState::Unavailable } else { RuntimeState::Missing }
 }
@@ -289,6 +291,7 @@ fn runtime_state() -> RuntimeState {
 fn runtime_marker() -> String {
     match runtime_state() {
         RuntimeState::Supported => "runtime.supported".into(),
+        RuntimeState::Old => "runtime.old".into(),
         RuntimeState::Missing => "runtime.missing".into(),
         RuntimeState::Unavailable => "runtime.unavailable".into(),
     }
@@ -448,9 +451,8 @@ mod tests {
         assert_eq!(parse_apphost_version("6.0.9"), Some((6, 0)));
         assert_eq!(parse_apphost_version("3.1.3"), Some((3, 1)));
         assert_eq!(parse_apphost_version("6.0"), None);
-        assert!(supported_version(8));
-        assert!(supported_version(2));
-        assert!(!supported_version(1));
+        assert!(runs_home_helper(3, 1) && runs_home_helper(6, 0) && runs_home_helper(8, 0));
+        assert!(!runs_home_helper(2, 1) && !runs_home_helper(3, 0) && !runs_home_helper(5, 0));
         assert_eq!(clock_marker(0), "clock.bad");
         assert_eq!(clock_marker(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()), "clock.ok");
     }

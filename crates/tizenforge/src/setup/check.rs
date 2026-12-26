@@ -352,10 +352,10 @@ fn probe_findings(result: &ProbeResult, android: bool) -> Vec<Finding> {
     });
     findings.push(match result.runtime {
         RuntimeState::Supported => Finding::new(".NET", Status::Passed, "supported"),
-        // The probe app is a .NET app too, so the TV can start apps.
-        RuntimeState::Missing => {
+        RuntimeState::Old => {
             Finding::new(".NET", Status::Warning, "the .NET runtime starts apps, but it is too old for the Home helper of the root setup")
         }
+        RuntimeState::Missing => Finding::new(".NET", Status::Failed, "the TV has no .NET runtime, so it cannot start apps"),
         RuntimeState::Unavailable => {
             Finding::new(".NET", Status::NotChecked, "SDB cannot read the .NET runtime; test with `tizenforge check --root`")
         }
@@ -1101,6 +1101,8 @@ mod tests {
 
         let mut result = good_probe();
         result.runtime = RuntimeState::Missing;
+        assert_eq!(status(&probe_findings(&result, false), ".NET"), Status::Failed);
+        result.runtime = RuntimeState::Old;
         result.wayland = Some(false);
         result.clock = Some(false);
         result.screen = Some(false);

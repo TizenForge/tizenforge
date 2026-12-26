@@ -27,6 +27,8 @@ pub struct FirmwareInfo {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RuntimeState {
     Supported,
+    /// It starts apps, but not the Home helper of the root setup.
+    Old,
     Missing,
     #[default]
     Unavailable,
@@ -143,6 +145,7 @@ fn parse_markers(names: &[String], token: &str, result: &mut ProbeResult) {
                 }
             }
             "runtime.supported" => result.runtime = RuntimeState::Supported,
+            "runtime.old" => result.runtime = RuntimeState::Old,
             "runtime.missing" => result.runtime = RuntimeState::Missing,
             "runtime.unavailable" => result.runtime = RuntimeState::Unavailable,
             "wayland.yes" => result.wayland = Some(true),
