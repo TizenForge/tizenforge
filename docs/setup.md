@@ -232,6 +232,7 @@ tizenforge report
 - the model, the Tizen version, the firmware version and the build date of the TV;
 - the TizenForge packages and their versions, and the Home app;
 - the results of `tizenforge check`, which installs the probe app briefly and removes it;
-- with `--root`, the last lines of the log files of the TizenForge packages, of the package installer and of the kernel.
+- with `--root`, the last lines of the log files of the TizenForge packages and the Android apps, of the package installer and of the kernel;
+- without `--root`, the steps to copy the app logs to a USB drive with the folder `tizenforge-logs` and the list of Android apps on the TV.
 
 tizenforge removes the TV address, the DUID, MAC addresses, IP addresses, email addresses, the user name, the host name of the PC and the home folder. Read the file before you send it. Attach it to a new issue at https://github.com/TizenForge/tizenforge/issues.

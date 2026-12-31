@@ -1,6 +1,6 @@
 # Logs
 
-`tizenforge log` prints the log files of an app, the kernel log and the platform log of the TV. It needs root on the TV.
+`tizenforge log` prints the log files of an app, the kernel log and the platform log of the TV. It needs root on the TV. Without root, TizenForge Loader can copy the logs of an app to a USB drive, see [Logs without root](#logs-without-root).
 
 ```sh
 tizenforge log org.example.hello                    # the last 100 lines of each log file of the app
@@ -39,3 +39,15 @@ The kernel log shows the address of a crash, because the log of the app does not
 `tizenforge log --dlog` runs `dlogutil` on the TV. Without arguments, it runs `dlogutil -d -t <lines>`, which prints the last lines and ends. Give your own arguments after `--`. The command ends after 300 s, so do not give arguments that make `dlogutil` wait for new lines. `--follow` and `--dlog` do not go together.
 
 Some TVs turn off the platform log. On the Samsung S90C, the file `/opt/etc/disable_dlogutil` exists, and `dlogutil` then prints nothing. tizenforge finds this file and stops with an error that names the file. If `dlogutil` prints no lines for another reason, tizenforge prints a note to standard error.
+
+## Logs without root
+
+SDB without root cannot read the data folder of an app. So TizenForge Loader copies the logs of an app to a USB drive while the app runs:
+
+1. On a PC, make the folder `tizenforge-logs` in the top folder of the USB drive.
+2. Plug the drive into the TV and start the app again. Wait while the problem happens.
+3. Plug the drive into the PC and read `tizenforge-logs/<package>.log`. Attach this file to the issue.
+
+The file contains `host.log`, `<app ID>.log` and `art.log`. Each start adds to it. The app needs the privilege `externalstorage`, which the wrappers of ATL request. A wrapper made by an older tizenforge can lack the copy; install the app again with the current tizenforge. Read the file before you send it, because it can contain names and addresses.
+
+`tizenforge report` without `--root` writes these steps to its Logs section and lists the Android apps on the TV. It cannot pull the USB file through SDB: the TV refuses `sync:` RECV for every path. The package installer log and the kernel log (`dmesg`) need root.

@@ -40,7 +40,7 @@ The table below gives the access that each command uses. Without root, tizenforg
 | `home set` | Root | tizenforge changes the Home app through the Python 3 helper over SSH (Root). It needs the `python3` package of TizenForge SSH. |
 | `power on` | None or Root | tizenforge sends Wake-on-LAN when the TV does not answer. When the TV has root, it also reads `memory/pm/state` over SSH (Root) to detect standby while the network still answers, and turns the TV on over SSH. |
 | `check` | SDB and Root | Without `--root`, tizenforge installs the probe app over SDB, runs it, removes it and checks the TV facts, libraries and Rust programs. With `--root`, it runs the full checks over SSH (Root), including the root service status and SSH (Root). |
-| `report` | SDB | `--root` adds the logs. |
+| `report` | SDB | `--root` adds the logs of TizenForge packages and Android apps, the installer log and `dmesg`. Without root the report explains the USB log copy (`tizenforge-logs`). |
 | `lock`, `ssh` | None | tizenforge holds the local lock or runs `ssh`. |
 | `setup` | Root, SDB or SSH (User) | A setup without root installs packages over SDB and copies the keys to SSH (User). Steps that read TV files need SSH (Root). |
 | `teardown` | Root or SDB | It uses SSH (Root) when it works. For a setup without root, it installs the Teardown app over SDB, and this app resets the boot Home keys. A full teardown or `--all` needs SSH (Root). |
