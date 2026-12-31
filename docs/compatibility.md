@@ -1,6 +1,22 @@
 # What works on a Samsung TV
 
-We tested a Samsung S90C with Tizen 7.0 and firmware `T-PTMCDEUC-2000.2` and `T-PTMCDEUC-2005.3` (build 2026-11-13). Other models and firmware versions remain unverified. The PC tool runs on Linux for x86_64 or aarch64. The TV runs 32-bit ARM code.
+We tested a Samsung S90C with Tizen 7.0 and firmware `T-PTMCDEUC-2000.2` and `T-PTMCDEUC-2005.3` (build 2026-11-13). Other models and firmware versions remain unverified. The PC tool runs on Linux for x86_64 or aarch64. On an Android phone, see [Run from an Android phone](termux.md). The TV runs 32-bit ARM code.
+
+## Tizen versions
+
+This table lists the reports we have. Untested means that nobody has reported a working setup or a failure yet. The 0.2.3 release does not include the open changes named below.
+
+| Tizen | State | Evidence and limits |
+| --- | --- | --- |
+| 3 | Host-only root flow in main. No working report. | The CLI in main has the `tizen-3-host` flow, which needs root and runs on the host, for Tizen 3 to 4. See the [signed setup plan](setup-plan.md#signed-setup-plan). The 0.2.3 release does not include it. A Tizen 3 user on 0.2.3 saw the probe app fail ([#6 comment](https://github.com/TizenForge/tizenforge/issues/6#issuecomment-8126291912)). |
+| 4 | Untested. | The `tizen-4-plus` flow starts at Tizen 4.0. See the [signed setup plan](setup-plan.md#signed-setup-plan). |
+| 5.0 | Works with two open fixes. | On a UE49RU8005 with `T-MSMDEUC-1510.0`, a build with [#7](https://github.com/TizenForge/tizenforge/pull/7) and [loader#1](https://github.com/TizenForge/loader/pull/1) passes `check`, and Nuvio runs. TiviMate fails to launch ([#8](https://github.com/TizenForge/tizenforge/issues/8)). On 0.2.3 the probe app timed out and the apps did not launch ([#8](https://github.com/TizenForge/tizenforge/issues/8)). |
+| 5.5 | Blocked by the check. | On a UA43T5310AKXXL, `check` stops at the .NET runtime: "The TV has no supported .NET runtime." ([#12](https://github.com/TizenForge/tizenforge/issues/12)). |
+| 6 | Untested. | No reports. |
+| 7.0 | Tested baseline. | Samsung S90C, firmware `T-PTMCDEUC-2000.2` and `T-PTMCDEUC-2005.3` (build 2026-11-13). |
+| 8 | Untested. | No reports. |
+| 9.0 | Check and setup fail with a custom certificate. | On a Smart Monitor M7 M70F, the TV refuses the probe app with `Invalid certificate chain` while a Launcher installed with the Samsung Partner certificate worked. `check` and `setup` in 0.2.3 do not read `TV_SIGN_DIR`. [PR #17, open,](https://github.com/TizenForge/tizenforge/pull/17) adds `--sign-dir` to both ([#13](https://github.com/TizenForge/tizenforge/issues/13)). |
+| 10 | Apps install but exit when opened. | On a DU8300, setup and APK install ran; the apps exit on click ([#5](https://github.com/TizenForge/tizenforge/issues/5)). [ATL #2, open,](https://github.com/TizenForge/android-translation-layer/pull/2) keeps native libraries when `extractNativeLibs` is false. [PR #18, open,](https://github.com/TizenForge/tizenforge/pull/18) adds Android app logs to `report`. |
 
 ## Read the result
 
