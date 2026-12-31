@@ -88,23 +88,53 @@ fn pc_system() -> String {
         .unwrap_or_else(|| std::env::consts::OS.to_string())
 }
 
-fn log_script() -> String {
+fn log_script(packages: &[String], system: bool) -> String {
     let mut script = String::new();
-    for package in &manifest().packages {
-        let data = format!("{APPS_RW}/{}/data", package.id);
+    for package in packages {
+        let data = format!("{APPS_RW}/{package}/data");
         let _ = write!(
             script,
             "for f in {0}/*.log; do [ -f \"$f\" ] && {{ echo \"==> $f <==\"; tail -n {LOG_LINES} \"$f\"; }}; done 2>/dev/null; ",
             q(&data)
         );
     }
-    let _ = write!(
-        script,
-        "f=$(ls -t {0}/* 2>/dev/null | head -n 1); [ -n \"$f\" ] && {{ echo \"==> $f <==\"; tail -n {LOG_LINES} \"$f\"; }}; ",
-        q(INSTALLER_LOG)
-    );
-    let _ = write!(script, "echo '==> dmesg <=='; dmesg | tail -n {LOG_LINES}; true");
+    if system {
+        let _ = write!(
+            script,
+            "f=$(ls -t {0}/* 2>/dev/null | head -n 1); [ -n \"$f\" ] && {{ echo \"==> $f <==\"; tail -n {LOG_LINES} \"$f\"; }}; ",
+            q(INSTALLER_LOG)
+        );
+        let _ = write!(script, "echo '==> dmesg <=='; dmesg | tail -n {LOG_LINES}; ");
+    }
+    script.push_str("true");
     script
+}
+
+/// The packages whose logs the report reads: the TizenForge packages and the installed Android apps.
+fn log_packages(host: &dyn Host) -> Vec<String> {
+    let mut packages: Vec<String> = manifest().packages.iter().map(|package| package.id.clone()).collect();
+    for id in crate::apk::wrappers(host).unwrap_or_default() {
+        if !packages.contains(&id) {
+            packages.push(id);
+        }
+    }
+    packages
+}
+
+/// The Logs section without root: the loader copies app logs to a folder on a USB drive.
+fn no_root_logs(wrappers: &[String]) -> String {
+    let mut text = String::from(
+        "No logs were read: without root, SDB does not give access to the data folder of an app.\n\
+         Get the logs without root with a USB drive:\n\
+         1. On a PC, create the folder `tizenforge-logs` in the top folder of the USB drive.\n\
+         2. Plug the drive into the TV and start the app again. Wait while the problem happens. TizenForge Loader copies host.log, <app ID>.log and art.log to `tizenforge-logs/<package>.log` on the drive while the app runs. An app installed by an older tizenforge can lack this copy; install the app again with the current tizenforge.\n\
+         3. Plug the drive into the PC and attach `tizenforge-logs/<package>.log` to the issue. Read it first: logs can contain names and addresses.\n",
+    );
+    if !wrappers.is_empty() {
+        let _ = writeln!(text, "Android apps on this TV: {}.", wrappers.join(", "));
+    }
+    text.push_str("The package installer log and the kernel log (dmesg) need root: `tizenforge report --root`.");
+    text
 }
 
 /// Writes the report and returns its path.
@@ -159,7 +189,8 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
     if !has_root {
         section(text, "TizenForge packages", "needs root access. `tizenforge report --root` reads them");
         section(text, "Home app", "needs root access. `tizenforge report --root` reads it");
-        section(text, "Logs", "none, because the report has no root access. `tizenforge report --root` adds the logs");
+        let wrappers = crate::apk::wrappers(session).unwrap_or_default();
+        section(text, "Logs", &no_root_logs(&wrappers));
         return;
     }
     let query = "select package, package_version from package_info where package like 'io.github.tizenforge.%' order by package";
@@ -171,7 +202,8 @@ fn collect_tv(text: &mut String, session: &Session, host: &str) {
         .map(|state| serde_json::to_string_pretty(&state).unwrap_or_default())
         .unwrap_or_else(|error| format!("cannot read it: {error}"));
     section(text, "Home app", &home);
-    let logs = session.run(&log_script(), 120, false).unwrap_or_else(|error| format!("cannot read them: {error}"));
+    let logs =
+        session.run(&log_script(&log_packages(session), true), 120, false).unwrap_or_else(|error| format!("cannot read them: {error}"));
     section(text, "Logs", &logs);
 }
 
@@ -196,5 +228,84 @@ mod tests {
         let redactor = Redactor { words: Vec::new() };
         let text = "io.github.tizenforge.system|0.1.0\nT-PTMCDEUC-2000.2\n[  12.345678] x";
         assert_eq!(redactor.clean(text), text);
+    }
+
+    use crate::error::Error;
+    use crate::session::Host;
+
+    struct MockHost {
+        applist: String,
+        folders: Vec<String>,
+        apk_paths: Vec<String>,
+    }
+
+    impl Host for MockHost {
+        fn run(&self, _script: &str, _timeout: u64, _check: bool) -> Result<String> {
+            panic!("a command ran without root")
+        }
+        fn pull(&self, _remote: &str, _local: &str) -> Result<String> {
+            panic!("a pull ran without root")
+        }
+        fn push(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            panic!("a push ran without root")
+        }
+        fn push_to_sdk_tmp(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            panic!("a push ran without root")
+        }
+        fn sdb_service(&self, name: &str, _timeout: u64) -> Result<String> {
+            if name == "shell:0 applist" { Ok(self.applist.clone()) } else { Err(Error::message("unexpected service")) }
+        }
+        fn has_root(&self) -> Result<bool> {
+            Ok(false)
+        }
+        fn list(&self, folder: &str) -> Result<Vec<String>> {
+            Ok(if folder == "/opt/usr/apps" { self.folders.clone() } else { Vec::new() })
+        }
+        fn exist_many(&self, paths: &[String]) -> Result<Vec<bool>> {
+            Ok(paths.iter().map(|path| self.apk_paths.contains(path)).collect())
+        }
+        fn reachable(&self, _timeout: u64) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_log_script_reads_tizenforge_packages_and_android_apps() {
+        let packages = ["org.example.app".to_string()];
+        let script = log_script(&packages, true);
+        assert!(script.contains("/home/owner/apps_rw/org.example.app/data"), "{script}");
+        assert!(script.contains("app-installers"), "{script}");
+        assert!(script.contains("==> dmesg <=="), "{script}");
+        assert!(script.ends_with("true"), "{script}");
+        let app_only = log_script(&packages, false);
+        assert!(app_only.contains("/home/owner/apps_rw/org.example.app/data"), "{app_only}");
+        assert!(!app_only.contains("app-installers"), "{app_only}");
+        assert!(!app_only.contains("dmesg"), "{app_only}");
+    }
+
+    #[test]
+    fn the_log_packages_add_the_android_apps() {
+        let host = MockHost {
+            applist: "\tApplication List for user 5001\n\t'Example'\t 'org.example.app'\n".into(),
+            folders: vec!["org.example.app".into()],
+            apk_paths: vec!["/opt/usr/apps/org.example.app/shared/res/app/org.example.app.apk".into()],
+        };
+        let packages = log_packages(&host);
+        assert!(packages.contains(&"io.github.tizenforge.atl".to_string()), "{packages:?}");
+        assert!(packages.contains(&"org.example.app".to_string()), "{packages:?}");
+        assert_eq!(packages.iter().filter(|id| *id == "org.example.app").count(), 1);
+    }
+
+    #[test]
+    fn a_report_without_root_explains_the_usb_log_copy() {
+        let text = no_root_logs(&["org.example.app".to_string(), "org.other.app".to_string()]);
+        assert!(text.starts_with("No logs were read"), "{text}");
+        assert!(text.contains("`tizenforge-logs`"), "{text}");
+        assert!(text.contains("`tizenforge-logs/<package>.log`"), "{text}");
+        assert!(text.contains("host.log, <app ID>.log and art.log"), "{text}");
+        assert!(text.contains("Android apps on this TV: org.example.app, org.other.app."), "{text}");
+        assert!(text.contains("`tizenforge report --root`"), "{text}");
+        let no_apps = no_root_logs(&[]);
+        assert!(!no_apps.contains("Android apps on this TV"), "{no_apps}");
     }
 }
