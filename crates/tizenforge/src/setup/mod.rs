@@ -80,6 +80,8 @@ pub struct Options {
     /// Public key files for TizenForge SSH. `None` asks in a terminal or uses the keys in `~/.ssh`.
     pub ssh_keys: Option<Vec<PathBuf>>,
     pub yes: bool,
+    /// The folder with the certificates of the user. `None` uses the public development certificates.
+    pub sign_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,11 +196,15 @@ pub fn resolve_host(argument: Option<String>) -> Result<String> {
     Err(Error::message("give the IP address of the TV: tizenforge setup <address>"))
 }
 
-/// The user confirmed the list of the packages, and setup installs them with their services.
-const SETUP_INSTALL: crate::install::Options =
-    crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::On, confirm: None };
+/// The options of a setup install. The user confirmed the list of the packages, and setup installs them with their services.
 /// Without root the TV cannot start the services at boot, and Startup starts them.
-const SETUP_INSTALL_USER: crate::install::Options = crate::install::Options { autostart: crate::install::Autostart::Off, ..SETUP_INSTALL };
+fn install_options(sign_dir: Option<&str>, root: bool) -> crate::install::Options<'_> {
+    crate::install::Options {
+        sign_dir,
+        autostart: if root { crate::install::Autostart::On } else { crate::install::Autostart::Off },
+        confirm: None,
+    }
+}
 
 /// Adds the public keys to an SSH package. Returns false when the TV has all of them.
 pub(crate) fn copy_keys(host: &dyn Host, package: &Package, files: &[PathBuf]) -> Result<bool> {
@@ -335,6 +341,7 @@ impl Run<'_> {
                     Some(&self.options.sources),
                     self.public_keys(),
                     self.bootstrap && !self.options.yes,
+                    self.options.sign_dir.as_deref(),
                 )?;
                 Ok(None)
             }
@@ -374,7 +381,8 @@ impl Run<'_> {
         }
         println!("  Installing on the TV…");
         let change = Change::Package { id: package.id.clone(), version, previous: installed.clone() };
-        if let Err(error) = crate::install::install(self.host, &path, if self.root { &SETUP_INSTALL } else { &SETUP_INSTALL_USER }) {
+        let options = install_options(self.options.sign_dir.as_deref(), self.root);
+        if let Err(error) = crate::install::install(self.host, &path, &options) {
             // The package can be on the TV even when a later part of the install failed.
             if self.installed_version(&package.id).ok().flatten() != installed {
                 self.record.push(StepRecord {
@@ -1306,7 +1314,7 @@ fn bootstrap(user: &Session, address: String, options: &Options, record: Record,
         return Ok(Ended::Code(1));
     }
     println!();
-    run_probe(user)?;
+    run_probe(user, options.sign_dir.as_deref())?;
     let restart = address.clone();
     let mut run = Run {
         host: user,
@@ -1675,7 +1683,7 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     if run.root {
         println!();
         println!("Checking the TV over SSH (Root)");
-        let mut findings = check::run_with_root(&session, true);
+        let mut findings = check::run_with_root(&session, true, options.sign_dir.as_deref());
         findings.retain(|finding| finding.status != check::Status::NotChecked);
         check::print(&findings);
         check::require(&findings)?;
@@ -1710,7 +1718,7 @@ fn setup_part(address: String, options: &Options, continued: bool, keys: &mut Op
     let package_work = steps.iter().any(|step| matches!(step, Step::Package(_)) && !is_done(&run.record, step));
     if package_work && !continued {
         println!();
-        run_probe(&user)?;
+        run_probe(&user, options.sign_dir.as_deref())?;
     }
     run.record.optional = optional;
     run.record.no_root = !run.root;
@@ -1784,9 +1792,9 @@ fn open_app(host: &dyn Host, app: &str) -> Result<()> {
     }
 }
 
-fn run_probe(host: &dyn Host) -> Result<()> {
+fn run_probe(host: &dyn Host, sign_dir: Option<&str>) -> Result<()> {
     println!("Checking that TizenForge apps can run on the TV");
-    let result = probe::run(host)?;
+    let result = probe::run(host, sign_dir)?;
     println!(
         "  {} The probe app runs on the TV. {} libraries and {} functions are available.",
         ui::success(),
@@ -1864,6 +1872,17 @@ mod tests {
     }
 
     #[test]
+    fn the_setup_install_options_carry_the_sign_dir_and_autostart() {
+        let root = install_options(Some("/certs"), true);
+        assert_eq!(root.sign_dir, Some("/certs"));
+        assert_eq!(root.autostart, crate::install::Autostart::On);
+        let user = install_options(Some("/certs"), false);
+        assert_eq!(user.sign_dir, Some("/certs"));
+        assert_eq!(user.autostart, crate::install::Autostart::Off);
+        assert_eq!(install_options(None, true).sign_dir, None);
+    }
+
+    #[test]
     fn the_plan_installs_the_core_in_order_and_then_the_selection() {
         let ids: Vec<String> = plan(&[], false, true).iter().map(Step::id).collect();
         let core = ["root", "system", "system-root", "launcher", "ssh-root", "python3", "strace", "home"];
@@ -1890,6 +1909,7 @@ mod tests {
             no_root: true,
             ssh_keys: None,
             yes: true,
+            sign_dir: None,
         };
         assert!(select_optional(&options("firewall"), &Record::default(), false).is_err());
         assert_eq!(select_optional(&options("ssh-user"), &Record::default(), false).unwrap(), ["ssh-user"]);
@@ -1946,6 +1966,7 @@ mod tests {
             no_root: false,
             ssh_keys: None,
             yes: true,
+            sign_dir: None,
         };
         assert_eq!(choose_after_failure(&options, Step::Root, false).unwrap(), Choice::Stop);
         assert_eq!(choose_after_failure(&options, Step::Home, false).unwrap(), Choice::Continue);
@@ -1968,6 +1989,7 @@ mod tests {
             no_root: false,
             ssh_keys: None,
             yes: true,
+            sign_dir: None,
         };
         assert!(select_optional(&options, &Record::default(), true).is_err());
         let options = Options { optional: Some(vec!["ssh-root".into()]), ..options };
@@ -2013,6 +2035,7 @@ mod tests {
             no_root: false,
             ssh_keys: None,
             yes: true,
+            sign_dir: None,
         };
         assert_eq!(select_optional(&options, &record, true).unwrap(), ["ssh-root", "strace"]);
     }
@@ -2037,6 +2060,7 @@ mod tests {
             no_root: false,
             ssh_keys,
             yes: true,
+            sign_dir: None,
         };
         assert!(matches!(validate_options(&options(Some(vec!["missing".into()]), None)), Err(Error::Usage(_))));
         assert!(matches!(validate_options(&options(None, Some(vec!["/no/such/key".into()]))), Err(Error::Usage(_))));

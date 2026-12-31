@@ -1112,6 +1112,7 @@ mod tests {
             no_root: false,
             ssh_keys: None,
             yes: true,
+            sign_dir: None,
         };
         assert_eq!(feature_selection(&options(None)).unwrap(), None);
         assert_eq!(feature_selection(&options(Some(vec![]))).unwrap(), None);

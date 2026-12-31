@@ -469,6 +469,7 @@ fn teardown_with_root(address: String, record: Record, open: Vec<usize>, all: bo
         no_root: false,
         ssh_keys: None,
         yes,
+        sign_dir: None,
     };
     let mut run = Run {
         host: &session,
@@ -652,6 +653,7 @@ fn teardown_without_root(address: String, mut record: Record, open: Vec<usize>, 
         no_root: true,
         ssh_keys: None,
         yes,
+        sign_dir: None,
     };
     let mut run = Run {
         host: user,
@@ -666,7 +668,7 @@ fn teardown_without_root(address: String, mut record: Record, open: Vec<usize>, 
     };
     let mut problems = Vec::new();
 
-    TEARDOWN.install(user, &crate::session::asset("teardown.tpk")?)?;
+    TEARDOWN.install(user, &crate::session::asset("teardown.tpk")?, None)?;
     if let Err(error) = TEARDOWN.ask(user, "restore\n", TIMEOUT, POLL_INTERVAL) {
         TEARDOWN.uninstall(user)?;
         return Err(Error::message(format!("{error}. Teardown removed no package")));
