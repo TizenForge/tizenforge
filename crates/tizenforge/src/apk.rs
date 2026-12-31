@@ -320,7 +320,7 @@ fn runtime_step(tv: &str, pinned: &str) -> RuntimeStep {
 }
 
 /// Installs the pinned ATL runtime when the TV has none, and offers it when the TV has an older one.
-fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -> Result<bool> {
+fn ensure_release_runtime(host: &dyn Host, tv: &str, sign_dir: Option<&str>, confirm: Option<Confirm>) -> Result<bool> {
     let package = manifest::find("atl")?;
     let install = match runtime_step(tv, &package.version) {
         RuntimeStep::Install => {
@@ -346,7 +346,7 @@ fn ensure_release_runtime(host: &dyn Host, tv: &str, confirm: Option<Confirm>) -
     if install {
         let path = Sources::default().obtain(&manifest::manifest().owner, package)?;
         eprintln!("tizenforge: installing {} {}, which takes about one minute", package.title, package.version);
-        install_package(host, &path, &Options::default())?;
+        install_package(host, &path, &Options { sign_dir, ..Options::default() })?;
     }
     Ok(install)
 }
@@ -372,7 +372,7 @@ pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, co
     }
     let state = read_state(host, &info.package)?;
     check_rules(info, &state, size)?;
-    let runtime_installed = ensure_release_runtime(host, &state.runtime, confirm)?;
+    let runtime_installed = ensure_release_runtime(host, &state.runtime, sign_dir, confirm)?;
     let folder = tempfile::tempdir()?;
     let wrapper = folder.path().join(format!("{}.tpk", info.package));
     let built = crate::apk_build::build_wrapper(&app, RUNTIME_ROOT, &wrapper, sign_dir)?;
