@@ -391,9 +391,19 @@ fn probe_findings(result: &ProbeResult, android: bool) -> Vec<Finding> {
     findings.push(match result.runtime {
         RuntimeState::Supported => Finding::new(".NET", Status::Passed, "supported"),
         RuntimeState::Old => {
-            Finding::new(".NET", Status::Warning, "the .NET runtime starts apps, but it is too old for the Home helper of the root setup")
+            Finding::new(
+                ".NET",
+                Status::Warning,
+                "the .NET runtime starts apps, but it is too old for the Home helper of the root setup, which needs .NET Core 3.1 or .NET 6",
+            )
         }
-        RuntimeState::Missing => Finding::new(".NET", Status::Failed, "the TV has no .NET runtime, so it cannot start apps"),
+        // The probe app is a .NET app itself, so the TV started an app with .NET. This result only means that the
+        // probe found no runtime at the paths it checks, which the root setup may need.
+        RuntimeState::Missing => Finding::new(
+            ".NET",
+            Status::Warning,
+            "the probe app started, so .NET apps run, but it found no .NET runtime at the checked paths. The Home helper of the root setup needs .NET Core 3.1 or .NET 6",
+        ),
         RuntimeState::Unavailable => {
             Finding::new(".NET", Status::NotChecked, "SDB cannot read the .NET runtime; test with `tizenforge check --root`")
         }
@@ -464,6 +474,15 @@ fn installer(host: &dyn Host) -> Finding {
         Ok(text) if text.contains("appcmd_exitcode") => Finding::new("Installer", Status::Passed, "answers"),
         Ok(_) => Finding::new("Installer", Status::Failed, "the app service of the TV gives no answer"),
         Err(error) => Finding::new("Installer", Status::Failed, error.to_string()),
+    }
+}
+
+/// The .NET check over SSH (Root): TizenForge apps need .NET Standard 2.0, and only the Home helper of the root
+/// setup needs .NET Core 3.1 or .NET 6.
+fn runtime_over_ssh(host: &dyn Host) -> Finding {
+    match crate::home::detect_runtime(host) {
+        Ok(_) => Finding::new(".NET", Status::Passed, "supported"),
+        Err(error) => Finding::new(".NET", Status::Warning, format!("{error}. Apps need only .NET Standard 2.0")),
     }
 }
 
@@ -564,10 +583,7 @@ fn run_over_ssh(host: &dyn Host, android: bool, root_requested: bool) -> Vec<Fin
     findings.push(upload(host));
     findings.push(tv::read_info(host).map_or_else(|error| Finding::new("TV", Status::Failed, error.to_string()), |info| firmware(&info)));
     findings.push(installer(host));
-    findings.push(match crate::home::detect_runtime(host) {
-        Ok(_) => Finding::new(".NET", Status::Passed, "supported"),
-        Err(error) => Finding::new(".NET", Status::Failed, error.to_string()),
-    });
+    findings.push(runtime_over_ssh(host));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
     match host.read(&script()) {
         Ok(text) => findings.extend(read_facts(&text, now, android)),
@@ -754,6 +770,7 @@ mod tests {
         uploads: std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>,
         upload_names: std::cell::RefCell<Vec<String>>,
         drop_upload: bool,
+        old_runtime: bool,
     }
 
     impl Default for MockHost {
@@ -766,6 +783,7 @@ mod tests {
                 uploads: std::cell::RefCell::new(std::collections::HashMap::new()),
                 upload_names: std::cell::RefCell::new(Vec::new()),
                 drop_upload: false,
+                old_runtime: false,
             }
         }
     }
@@ -850,10 +868,11 @@ mod tests {
                 return Ok(root_status_output(&self.status, self.now));
             }
             if command.contains("/usr/share/dotnet.tizen/netcoreapp/corerun") {
-                return Ok("yes\n".into());
+                return Ok(if self.old_runtime { "no\n" } else { "yes\n" }.into());
             }
             if command.contains("--list-runtimes") {
-                return Ok("Microsoft.NETCore.App 6.0.9 [/usr/share/dotnet]\n__tizenforge_exit:0\n".into());
+                let version = if self.old_runtime { "3.0.0" } else { "6.0.9" };
+                return Ok(format!("Microsoft.NETCore.App {version} [/usr/share/dotnet]\n__tizenforge_exit:0\n"));
             }
             let output = match self.home {
                 Ok(state) => format!(r#"{{"ok":true,"state":{state}}}"#),
@@ -877,6 +896,17 @@ mod tests {
         let finding = elf_loader(&host);
         assert_eq!(finding.status, Status::Failed);
         assert_eq!(finding.text, "a library is not readable");
+    }
+
+    #[test]
+    fn an_old_runtime_warns_over_ssh_and_names_what_needs_the_newer_one() {
+        let finding = runtime_over_ssh(&MockHost::default());
+        assert_eq!(finding.status, Status::Passed);
+        let finding = runtime_over_ssh(&MockHost { old_runtime: true, ..Default::default() });
+        assert_eq!(finding.status, Status::Warning);
+        assert!(finding.text.contains("Home helper"), "{}", finding.text);
+        assert!(finding.text.contains("Apps need only .NET Standard 2.0"), "{}", finding.text);
+        assert!(require(&[finding]).is_ok());
     }
 
     #[test]
@@ -1169,13 +1199,20 @@ mod tests {
 
         let mut result = good_probe();
         result.runtime = RuntimeState::Missing;
-        assert_eq!(status(&probe_findings(&result, false), ".NET"), Status::Failed);
+        let missing = probe_findings(&result, false);
+        let net = missing.iter().find(|finding| finding.name == ".NET").unwrap();
+        assert_eq!(net.status, Status::Warning);
+        assert!(net.text.contains(".NET Core 3.1 or .NET 6"), "{}", net.text);
+        assert!(require(&missing).is_ok());
+        assert!(summary(&missing).starts_with("Ready, with warnings."));
         result.runtime = RuntimeState::Old;
         result.wayland = Some(false);
         result.clock = Some(false);
         result.screen = Some(false);
         let findings = probe_findings(&result, false);
-        assert_eq!(status(&findings, ".NET"), Status::Warning);
+        let net = findings.iter().find(|finding| finding.name == ".NET").unwrap();
+        assert_eq!(net.status, Status::Warning);
+        assert!(net.text.contains(".NET Core 3.1 or .NET 6"), "{}", net.text);
         assert_eq!(status(&findings, "Graphics"), Status::Failed);
         assert_eq!(status(&findings, "Clock"), Status::Warning);
         assert_eq!(status(&findings, "Screen"), Status::Warning);
