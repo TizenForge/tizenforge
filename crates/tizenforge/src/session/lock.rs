@@ -128,6 +128,8 @@ pub fn run_locked(command: &[OsString]) -> Result<i32> {
             if libc::setpgid(0, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            // macOS has no prctl or PR_SET_PDEATHSIG, so the command does not get SIGTERM when the parent dies there.
+            #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             if libc::getppid() != parent {
                 libc::_exit(1);
