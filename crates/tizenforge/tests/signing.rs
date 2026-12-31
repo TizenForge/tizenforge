@@ -33,16 +33,14 @@ fn ber_indefinite(der: &[u8]) -> Vec<u8> {
         let tag_end = *pos;
         let len_byte = der[*pos];
         *pos += 1;
-        let content_start;
-        let content_end;
-        if len_byte < 0x80 {
-            content_start = *pos;
-            content_end = content_start + usize::from(len_byte);
+        let (content_start, content_end) = if len_byte < 0x80 {
+            (*pos, *pos + usize::from(len_byte))
         } else {
             let count = usize::from(len_byte & 0x7f);
-            content_start = *pos + count;
-            content_end = content_start + der[*pos..content_start].iter().fold(0usize, |len, byte| (len << 8) | usize::from(*byte));
-        }
+            let content_start = *pos + count;
+            let content_end = content_start + der[*pos..content_start].iter().fold(0usize, |len, byte| (len << 8) | usize::from(*byte));
+            (content_start, content_end)
+        };
         if first & 0x20 == 0 {
             out.extend_from_slice(&der[start..content_end]);
         } else {

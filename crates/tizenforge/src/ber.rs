@@ -1,7 +1,10 @@
-//! Re-encodes BER framing as DER, so a PKCS #12 file that uses indefinite lengths can be read.
+//! Re-encodes BER framing as DER, so a PKCS #12 file whose outer structure uses indefinite lengths can be read.
 //!
 //! Only the framing changes: lengths become definite and constructed strings become primitive. Primitive contents stay
 //! byte for byte, so encrypted data and the input of the MAC keep their bytes.
+//!
+//! Contents of OCTET STRINGs stay opaque. A file that also stores the AuthenticatedSafe inside the data OCTET STRING
+//! as BER is not converted, because the MAC covers those bytes.
 
 /// The deepest nesting accepted. PKCS #12 files nest far less.
 const MAX_DEPTH: usize = 64;
@@ -106,7 +109,11 @@ fn flatten_string(reader: &mut Reader, tag: u32, constructed: bool, len: Length,
         let Length::Definite(len) = len else {
             return Err("a primitive value has an indefinite length");
         };
-        return Ok(reader.bytes(len)?.to_vec());
+        let content = reader.bytes(len)?;
+        if tag == 3 {
+            check_bit_string(content)?;
+        }
+        return Ok(content.to_vec());
     }
 
     let end = match len {
@@ -149,6 +156,9 @@ fn flatten_string(reader: &mut Reader, tag: u32, constructed: bool, len: Length,
         }
         let last = index + 1 == count;
         if last {
+            if body.is_empty() && *unused != 0 {
+                return Err("the last BIT STRING segment has unused bits but no content");
+            }
             if let Some(byte) = body.last()
                 && *unused > 0
                 && byte & ((1 << *unused) - 1) != 0
@@ -165,6 +175,24 @@ fn flatten_string(reader: &mut Reader, tag: u32, constructed: bool, len: Length,
     out.push(last_unused);
     out.extend_from_slice(&body_all);
     Ok(out)
+}
+
+/// A primitive BIT STRING starts with its count of unused bits, at most seven, and those bits are zero.
+fn check_bit_string(content: &[u8]) -> Result<(), &'static str> {
+    let Some((unused, body)) = content.split_first() else {
+        return Err("a BIT STRING is empty");
+    };
+    if *unused > 7 {
+        return Err("a BIT STRING has more than seven unused bits");
+    }
+    if *unused > 0 {
+        match body.last() {
+            Some(byte) if byte & ((1 << *unused) - 1) != 0 => return Err("the unused bits of a BIT STRING are not zero"),
+            None => return Err("a BIT STRING has unused bits but no content"),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Returns one converted element: its tag bytes, definite length and content.
@@ -227,6 +255,9 @@ fn convert_element(reader: &mut Reader, depth: usize) -> Result<Vec<u8>, &'stati
             let mut content = Vec::new();
             while reader.pos < end {
                 content.extend_from_slice(&convert_element(reader, depth + 1)?);
+                if reader.pos > end {
+                    return Err("an element crosses the end of its parent");
+                }
             }
             Ok(write_element(&tag_bytes, &content))
         }
@@ -292,6 +323,26 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_constructed_bit_string_is_joined() {
+        let ber = [0x23, 0x80, 0x23, 0x80, 0x03, 0x02, 0x00, 0xff, 0x03, 0x02, 0x06, 0x80, 0, 0, 0, 0];
+        let der = [0x03, 0x03, 0x06, 0xff, 0x80];
+        assert_eq!(to_der(&ber).unwrap(), der);
+    }
+
+    #[test]
+    fn a_constructed_utf8_string_is_joined() {
+        let ber = [0x2c, 0x80, 0x0c, 0x02, b'h', b'i', 0x0c, 0x02, b'!', b'!', 0, 0];
+        let der = [0x0c, 0x04, b'h', b'i', b'!', b'!'];
+        assert_eq!(to_der(&ber).unwrap(), der);
+    }
+
+    #[test]
+    fn a_child_that_crosses_its_parent_is_rejected() {
+        // The OCTET STRING claims five bytes inside a SEQUENCE that has room for three.
+        assert!(to_der(&[0x30, 0x03, 0x04, 0x05, b'a', b'b', b'c', b'd', b'e']).is_err());
+    }
+
+    #[test]
     fn malformed_input_is_rejected() {
         // primitive with indefinite length
         assert!(to_der(&[0x04, 0x80, b'a', b'b', 0, 0]).is_err());
@@ -305,6 +356,14 @@ mod tests {
         assert!(to_der(&[0x23, 0x80, 0x03, 0x02, 0x01, 0x80, 0x03, 0x02, 0x00, 0xff, 0, 0]).is_err());
         // a string segment of another type
         assert!(to_der(&[0x24, 0x80, 0x02, 0x01, 0x01, 0, 0]).is_err());
+        // a BIT STRING with more than seven unused bits
+        assert!(to_der(&[0x03, 0x02, 0x08, 0x00]).is_err());
+        // a BIT STRING whose unused bits are not zero
+        assert!(to_der(&[0x03, 0x02, 0x01, 0x01]).is_err());
+        // the second end-of-contents octet is not zero
+        assert!(to_der(&[0x30, 0x80, 0x04, 0x01, b'a', 0x00, 0x05]).is_err());
+        // a high tag number with a leading zero group
+        assert!(to_der(&[0x1f, 0x80, 0x20, 0x00]).is_err());
         // empty input
         assert!(to_der(&[]).is_err());
     }
