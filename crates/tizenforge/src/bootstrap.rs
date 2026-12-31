@@ -28,14 +28,14 @@ pub(crate) const BOOTSTRAP_KEY_ROOT: &str = "tizenforge-bootstrap.pub";
 /// The public key file that SSH (User) imports.
 pub(crate) const BOOTSTRAP_KEY_USER: &str = "tizenforge-bootstrap-user.pub";
 
-fn ensure_package(host: &dyn Host, name: &str, sources: Option<&Sources>) -> Result<()> {
+fn ensure_package(host: &dyn Host, name: &str, sources: Option<&Sources>, sign_dir: Option<&str>) -> Result<()> {
     let package = manifest::find(name)?;
     eprintln!("  Installing {}…", package.title);
     let path = match sources {
         Some(sources) => sources.obtain(&manifest::manifest().owner, package)?,
         None => Sources::default().obtain(&manifest::manifest().owner, package)?,
     };
-    install::install_package(host, &path, &Options { sign_dir: None, autostart: Autostart::Off, confirm: None })?;
+    install::install_package(host, &path, &Options { sign_dir, autostart: Autostart::Off, confirm: None })?;
     Ok(())
 }
 
@@ -310,7 +310,13 @@ fn wait_ssh_root(host: &Session) -> bool {
 /// before this call. After the TV restarts, the next call starts SSH (Root) if necessary, logs in
 /// and sets the key file and the autostart flags. The `install` command installs the two packages
 /// here, because it has no earlier install step.
-pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<()> {
+pub fn acquire_root(
+    host: &Session,
+    sources: Option<&Sources>,
+    ssh_keys: Option<&[PathBuf]>,
+    ask_keys: bool,
+    sign_dir: Option<&str>,
+) -> Result<()> {
     if !host.has_root()? {
         let service_active = root_service_active(host)?;
         let port_open = if service_active {
@@ -322,10 +328,10 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
         match root_access(service_active, port_open) {
             RootAccess::Install => {
                 if !crate::install::pkgmgr_has(host, ROOT_PACKAGE)? {
-                    ensure_package(host, "root", sources)?;
+                    ensure_package(host, "root", sources, sign_dir)?;
                 }
                 if !crate::install::pkgmgr_has(host, SSH_ROOT_PACKAGE)? {
-                    ensure_package(host, "ssh-root", sources)?;
+                    ensure_package(host, "ssh-root", sources, sign_dir)?;
                     // A new installation makes a new host key.
                     crate::setup::forget_host_key(host.host(), 22);
                 }
@@ -339,8 +345,8 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
                 // The root service heartbeat does not prove that SSH (Root) starts. Install the current
                 // packages and make Startup the boot Home app, so the next boot starts SSH (Root).
                 eprintln!("  SSH (Root) did not open port 22. Installing the current TizenForge Root and SSH (Root).");
-                ensure_package(host, "root", sources)?;
-                ensure_package(host, "ssh-root", sources)?;
+                ensure_package(host, "root", sources, sign_dir)?;
+                ensure_package(host, "ssh-root", sources, sign_dir)?;
                 write_tv_boot_script(host)?;
                 return Err(Error::RestartNeeded(
                     "TizenForge Root and SSH (Root) are updated. The TV must restart once to start SSH (Root)".to_string(),
@@ -371,16 +377,16 @@ pub fn acquire_root(host: &Session, sources: Option<&Sources>, ssh_keys: Option<
 }
 
 /// Acquires root for `install` and returns a session that uses it over SSH. When the TV must restart, this waits for it.
-pub fn acquire_root_session(host: &str, ssh_keys: Option<&[PathBuf]>, ask_keys: bool) -> Result<Session> {
+pub fn acquire_root_session(host: &str, ssh_keys: Option<&[PathBuf]>, ask_keys: bool, sign_dir: Option<&str>) -> Result<Session> {
     let session = Session::with_root(host);
     crate::setup::require_root_port(host, false)?;
     // The steps before and after the restart must use the same keys.
     let keys = if session.has_root()? { None } else { Some(choose_public_keys(ssh_keys, "root", ask_keys)?) };
-    match acquire_root(&session, None, keys.as_deref(), false) {
+    match acquire_root(&session, None, keys.as_deref(), false, sign_dir) {
         Err(Error::RestartNeeded(text)) => {
             eprintln!("  {text}.");
             crate::setup::wait_root_restart(&session)?;
-            acquire_root(&session, None, keys.as_deref(), false).map_err(|error| match error {
+            acquire_root(&session, None, keys.as_deref(), false, sign_dir).map_err(|error| match error {
                 Error::RestartNeeded(_) => Error::message("root does not work after the restart. Send us the file of `tizenforge report`"),
                 error => error,
             })?;

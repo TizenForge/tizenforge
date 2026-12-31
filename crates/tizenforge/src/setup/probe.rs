@@ -51,9 +51,9 @@ pub struct ProbeResult {
 }
 
 /// Installs the probe app, runs the check and removes the app again.
-pub fn run(host: &dyn Host) -> Result<ProbeResult> {
+pub fn run(host: &dyn Host, sign_dir: Option<&str>) -> Result<ProbeResult> {
     let package = crate::session::asset("probe.tpk")?;
-    run_package(host, &package, TIMEOUT, POLL_INTERVAL)
+    run_package(host, &package, TIMEOUT, POLL_INTERVAL, sign_dir)
 }
 
 /// Forces the SDB path, so the probe always installs as owner, even when SSH (Root) works.
@@ -92,9 +92,9 @@ impl Host for SdbHost<'_> {
     }
 }
 
-fn run_package(host: &dyn Host, package: &[u8], timeout: Duration, poll: Duration) -> Result<ProbeResult> {
+fn run_package(host: &dyn Host, package: &[u8], timeout: Duration, poll: Duration, sign_dir: Option<&str>) -> Result<ProbeResult> {
     let sdb = SdbHost(host);
-    PROBE.install(&sdb, package)?;
+    PROBE.install(&sdb, package, sign_dir)?;
     let result = (|| -> Result<ProbeResult> {
         let token = PROBE.ask(&sdb, &request_text(CHECK_LIBRARIES, now_seconds()), timeout, poll)?;
         let mut result = expected();
@@ -306,7 +306,7 @@ mod tests {
     fn the_probe_app_runs_and_is_removed() {
         let host = MockHost::default();
         *host.result.borrow_mut() = format!("{RESULT_PREFIX}%s.ok");
-        let result = run_package(&host, &signed_tpk(), Duration::ZERO, Duration::ZERO).unwrap();
+        let result = run_package(&host, &signed_tpk(), Duration::ZERO, Duration::ZERO, None).unwrap();
         assert_eq!(result, expected());
         let services = host.services.borrow().clone();
         assert!(
@@ -319,6 +319,15 @@ mod tests {
         assert!(!*host.installed.borrow());
         let pushes = host.pushes.borrow();
         assert!(pushes.iter().any(|(_, remote)| remote.ends_with(REQUEST_NAME)));
+    }
+
+    #[test]
+    fn the_probe_install_uses_the_sign_dir() {
+        let host = MockHost::default();
+        let folder = tempfile::tempdir().unwrap();
+        let sign_dir = folder.path().to_str().unwrap();
+        let error = run_package(&host, &signed_tpk(), Duration::ZERO, Duration::ZERO, Some(sign_dir)).unwrap_err().to_string();
+        assert!(error.contains(&format!("cannot read password in {}", folder.path().display())), "{error}");
     }
 
     #[test]
@@ -380,7 +389,7 @@ mod tests {
     fn a_failed_probe_removes_the_app() {
         let host = MockHost::default();
         *host.result.borrow_mut() = format!("{RESULT_PREFIX}%s.failed");
-        let error = run_package(&host, &signed_tpk(), Duration::ZERO, Duration::ZERO).unwrap_err().to_string();
+        let error = run_package(&host, &signed_tpk(), Duration::ZERO, Duration::ZERO, None).unwrap_err().to_string();
         assert!(error.contains("probe app failed"), "{error}");
         assert!(!*host.installed.borrow());
     }

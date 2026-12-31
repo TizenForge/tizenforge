@@ -29,10 +29,10 @@ impl Helper {
     }
 
     /// Installs the app. An app from an interrupted run goes first.
-    pub fn install(&self, host: &dyn Host, package: &[u8]) -> Result<()> {
+    pub fn install(&self, host: &dyn Host, package: &[u8], sign_dir: Option<&str>) -> Result<()> {
         let temporary = tempfile::Builder::new().suffix(".tpk").tempfile()?;
         std::fs::write(temporary.path(), package)?;
-        let options = crate::install::Options { sign_dir: None, autostart: crate::install::Autostart::Off, confirm: None };
+        let options = crate::install::Options { sign_dir, autostart: crate::install::Autostart::Off, confirm: None };
         if crate::install::pkgmgr_has(host, self.id)? {
             let _ = crate::install::uninstall(host, self.id);
         }

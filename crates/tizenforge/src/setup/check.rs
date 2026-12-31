@@ -482,25 +482,25 @@ fn firmware(info: &tv::TvInfo) -> Finding {
 }
 
 /// All checks after the connection. Over SDB it installs a probe app briefly and removes it.
-pub fn run(host: &dyn Host) -> Vec<Finding> {
-    run_for(host, false, false, true)
+pub fn run(host: &dyn Host, sign_dir: Option<&str>) -> Vec<Finding> {
+    run_for(host, false, false, true, sign_dir)
 }
 
 /// All checks after the connection, with an explicit root test when `root_requested` is true.
-pub fn run_with_root(host: &dyn Host, root_requested: bool) -> Vec<Finding> {
-    run_for(host, false, root_requested, true)
+pub fn run_with_root(host: &dyn Host, root_requested: bool, sign_dir: Option<&str>) -> Vec<Finding> {
+    run_for(host, false, root_requested, true, sign_dir)
 }
 
 /// The checks that install nothing: the link and the installer over SDB, or the full SSH check.
 pub fn run_quick(host: &dyn Host) -> Vec<Finding> {
-    run_for(host, false, false, false)
+    run_for(host, false, false, false, None)
 }
 
-fn run_for(host: &dyn Host, android: bool, root_requested: bool, use_probe: bool) -> Vec<Finding> {
+fn run_for(host: &dyn Host, android: bool, root_requested: bool, use_probe: bool, sign_dir: Option<&str>) -> Vec<Finding> {
     match host.has_root() {
         Ok(true) => run_over_ssh(host, android, root_requested),
-        Ok(false) => run_sdb_findings(host, android, root_requested, None, use_probe),
-        Err(error) => run_sdb_findings(host, android, root_requested, Some(error), use_probe),
+        Ok(false) => run_sdb_findings(host, android, root_requested, None, use_probe, sign_dir),
+        Err(error) => run_sdb_findings(host, android, root_requested, Some(error), use_probe, sign_dir),
     }
 }
 
@@ -513,7 +513,14 @@ fn root_sdb_finding(root_requested: bool, root_error: Option<Error>) -> Finding 
     }
 }
 
-fn run_sdb_findings(host: &dyn Host, android: bool, root_requested: bool, root_error: Option<Error>, use_probe: bool) -> Vec<Finding> {
+fn run_sdb_findings(
+    host: &dyn Host,
+    android: bool,
+    root_requested: bool,
+    root_error: Option<Error>,
+    use_probe: bool,
+    sign_dir: Option<&str>,
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     match host.sdb_service("shell:0 getduid", 30) {
         Ok(text) if !text.trim().is_empty() => findings.push(Finding::new("Commands", Status::Passed, "SDB answers")),
@@ -530,7 +537,7 @@ fn run_sdb_findings(host: &dyn Host, android: bool, root_requested: bool, root_e
     }
     findings.push(upload_sdb(host));
     findings.push(installer(host));
-    match probe::run(host) {
+    match probe::run(host, sign_dir) {
         Ok(mut result) => {
             if result.wayland.is_none()
                 && let Ok(present) = host.exists("/run/wayland-0")
@@ -729,7 +736,7 @@ pub fn before_install(host: &dyn Host, package: &Package) -> Result<()> {
         }
         return Ok(());
     }
-    let findings = run_for(host, package.name == "atl", false, false);
+    let findings = run_for(host, package.name == "atl", false, false, None);
     require(&findings)?;
     let untested = findings.iter().any(|finding| finding.name == "TV" && finding.status == Status::Warning);
     let root_available = findings.iter().any(|finding| finding.name == ROOT && finding.status == Status::Passed);

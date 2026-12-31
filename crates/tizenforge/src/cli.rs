@@ -84,6 +84,9 @@ pub enum Commands {
         /// Use TPK files named by package ID
         #[arg(long, value_name = "FOLDER", help_heading = "Developer options")]
         packages: Option<String>,
+        /// Sign with certificates here
+        #[arg(long = "sign-dir", env = "TV_SIGN_DIR", help_heading = "Developer options", hide_env_values = true, value_name = "DIR")]
+        sign_dir: Option<String>,
     },
     /// Remove TizenForge from the TV and restore Samsung Home.
     #[command(
@@ -121,6 +124,9 @@ pub enum Commands {
         root: Root,
         /// TV address. Defaults to the saved address
         address: Option<String>,
+        /// Sign with certificates here
+        #[arg(long = "sign-dir", env = "TV_SIGN_DIR", help_heading = "Developer options", hide_env_values = true, value_name = "DIR")]
+        sign_dir: Option<String>,
     },
     /// Write a diagnostic report without personal addresses. Add --root for logs.
     Report {
@@ -427,11 +433,11 @@ fn rooted() -> Result<Session> {
 }
 
 /// A session for install. It can start the root setup during the install question.
-fn install_session(root: Root) -> Result<Session> {
+fn install_session(root: Root, sign_dir: Option<&str>) -> Result<Session> {
     let host = match require_host() {
         Ok(host) => host,
         Err(missing) if !crate::setup::ui::interactive() => return Err(missing),
-        Err(_) => first_host()?,
+        Err(_) => first_host(sign_dir)?,
     };
     if root.root {
         return Ok(Session::with_root(host));
@@ -447,7 +453,7 @@ fn install_session(root: Root) -> Result<Session> {
 }
 
 /// Asks for the address of the TV and checks that the TV can run TizenForge. It saves only the address of a TV that passes.
-fn first_host() -> Result<String> {
+fn first_host(sign_dir: Option<&str>) -> Result<String> {
     let host = crate::setup::resolve_host(None)?;
     let session = Session::new(host.clone());
     crate::setup::check_link(&host, &session)?;
@@ -455,7 +461,7 @@ fn first_host() -> Result<String> {
         crate::setup::tizen3::checks(&host, false)
     } else {
         eprintln!("Checking the TV over SDB. TizenForge installs a probe app briefly and removes it.");
-        check::run(&session)
+        check::run(&session, sign_dir)
     };
     findings.retain(|finding| finding.status != check::Status::NotChecked);
     check::eprint(&findings);
@@ -510,8 +516,9 @@ fn install_named(session: &Session, package: &Package, options: &install::Option
     let key_files: Vec<std::path::PathBuf> = ssh_keys.iter().map(Into::into).collect();
     let staged = (!key_files.is_empty()).then_some(key_files.as_slice());
     let ask_keys = key_files.is_empty() && options.confirm.is_some();
-    let out =
-        install::install_or_ask(session, &path, options, || crate::bootstrap::acquire_root_session(session.host(), staged, ask_keys))?;
+    let out = install::install_or_ask(session, &path, options, || {
+        crate::bootstrap::acquire_root_session(session.host(), staged, ask_keys, options.sign_dir)
+    })?;
     // Home selection is a separate choice. Report the completed install first.
     if output.human() {
         let version = crate::setup::source::tpk_version(&path).unwrap_or_default();
@@ -629,7 +636,7 @@ fn confirm() -> Option<crate::install::Confirm> {
 
 fn dispatch_unlocked(args: Args) -> Result<i32> {
     match args.command {
-        Commands::Setup { address, dry_run, no_root, with, on_failure, yes, ssh_keys, from_source, flakes, packages } => {
+        Commands::Setup { address, dry_run, no_root, with, on_failure, yes, ssh_keys, from_source, flakes, packages, sign_dir } => {
             let address = crate::setup::resolve_host(address).map_err(setup_option)?;
             let mut sources = crate::setup::source::Sources { from_source, folder: packages.map(Into::into), ..Default::default() };
             for flake in &flakes {
@@ -649,6 +656,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                 no_root,
                 ssh_keys: (!ssh_keys.is_empty()).then(|| ssh_keys.into_iter().map(Into::into).collect()),
                 yes,
+                sign_dir,
             };
             crate::setup::setup(address, &options)
         }
@@ -693,14 +701,17 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             output.print(&status, || status.summary())?;
             Ok(0)
         }
-        Commands::Check { root, address } => {
+        Commands::Check { root, address, sign_dir } => {
             let address = crate::setup::resolve_host(address)?;
             let session = if root.root { Session::with_root(address.clone()) } else { Session::new(address.clone()) };
             crate::setup::check_link(&address, &session)?;
             crate::config::save_host(&address)?;
             let tizen3 = crate::setup::tizen3::is_tizen3(&address);
-            let findings =
-                if tizen3 { crate::setup::tizen3::checks(&address, root.root) } else { check::run_with_root(&session, root.root) };
+            let findings = if tizen3 {
+                crate::setup::tizen3::checks(&address, root.root)
+            } else {
+                check::run_with_root(&session, root.root, sign_dir.as_deref())
+            };
             println!("Checked the TV at {address}:");
             println!();
             check::print(&findings);
@@ -851,7 +862,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
         Commands::Install { output, wgt, splits, build, sign_dir, atl, root, autostart, no_autostart, ssh_keys } => {
             let wgt = if Path::new(&wgt).is_file() { wgt } else { choose_ssh(wgt, "install")? };
             let with_root = root.root;
-            let session = install_session(root)?;
+            let session = install_session(root, sign_dir.as_deref())?;
             let path = Path::new(&wgt);
             if !splits.is_empty() && (build || !apk::is_apk(path)?) {
                 return Err(Error::message("split APKs need an .apk without --build"));
@@ -883,7 +894,7 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
                     None => {
                         let ask_keys = options.confirm.is_some();
                         let result = install::install_or_ask(&session, path, &options, || {
-                            crate::bootstrap::acquire_root_session(session.host(), None, ask_keys)
+                            crate::bootstrap::acquire_root_session(session.host(), None, ask_keys, options.sign_dir)
                         })?;
                         output.print(&result, || {
                             let name = install::package_ids(path).map(|(id, _)| output::name(&id)).unwrap_or_else(|_| wgt.clone());
@@ -1025,6 +1036,19 @@ mod tests {
         let old = named_package("atl@0.1.0").unwrap();
         assert!(old.release_url("TizenForge", &old.asset()).ends_with("/v0.1.0/io.github.tizenforge.atl.tpk"));
         assert!(named_package("atl@").is_none() && named_package("atl@../x").is_none());
+    }
+
+    #[test]
+    fn check_and_setup_take_a_sign_dir() {
+        let command = |args: &[&str]| Args::try_parse_from(args).unwrap().command;
+        assert!(matches!(
+            command(&["tizenforge", "check", "--sign-dir", "/certs"]),
+            Commands::Check { sign_dir: Some(dir), .. } if dir == "/certs"
+        ));
+        assert!(matches!(
+            command(&["tizenforge", "setup", "--sign-dir", "/certs"]),
+            Commands::Setup { sign_dir: Some(dir), .. } if dir == "/certs"
+        ));
     }
 
     #[test]
