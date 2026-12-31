@@ -1,6 +1,7 @@
 pub mod apk;
 pub mod apk_build;
 pub mod app;
+mod ber;
 pub mod bootstrap;
 pub mod cli;
 pub mod config;
