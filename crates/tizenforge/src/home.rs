@@ -297,18 +297,24 @@ pub fn home_control(host: &dyn Host, args: &[&str]) -> Result<Value> {
     OsRng.fill_bytes(&mut random);
     let out = format!("{dir}/result-{}.json", hex::encode(random));
     let arguments: Vec<String> = args.iter().map(|arg| q(arg)).collect();
-    host.run(
+    // The helper, the read of its result and the cleanup share one login to the TV.
+    let raw = host.run(
         &format!(
-            "command -v python3 >/dev/null 2>&1 || {{ echo 'Python 3 is not in the SSH session. Install it with `tizenforge install python3`' >&2; exit 1; }}\npython3 {} {} {}",
-            q(&script),
-            q(&out),
-            arguments.join(" ")
+            "command -v python3 >/dev/null 2>&1 || {{ echo 'Python 3 is not in the SSH session. Install it with `tizenforge install python3`' >&2; exit 1; }}\n\
+             python3 {script} {out} {arguments}\n\
+             rc=$?\n\
+             if [ $rc -ne 0 ]; then rm -f {out}; exit $rc; fi\n\
+             cat {out}\n\
+             rc=$?\n\
+             rm -f {out}\n\
+             exit $rc",
+            script = q(&script),
+            out = q(&out),
+            arguments = arguments.join(" "),
         ),
         60,
         true,
     )?;
-    let raw = host.run(&format!("cat {}", q(&out)), 30, true)?;
-    let _ = host.run(&format!("rm -f {}", q(&out)), 30, false);
     let result: Value =
         serde_json::from_str(&raw).map_err(|error| Error::message(format!("the Home helper returned invalid JSON: {error}")))?;
     if !result.get("ok").and_then(Value::as_bool).unwrap_or(false) {
@@ -460,7 +466,7 @@ mod tests {
     impl Host for MockHost {
         fn run(&self, script: &str, _timeout: u64, _check: bool) -> Result<String> {
             self.commands.borrow_mut().push(script.to_string());
-            if script.starts_with("cat ") {
+            if script.starts_with("cat ") || (script.contains("home_control.py") && script.contains("cat ")) {
                 return Ok(self.output.clone());
             }
             Ok(String::new())
@@ -519,11 +525,16 @@ mod tests {
         assert!(remote.ends_with("/tizenforge-root/home_control.py"), "{remote}");
         assert_eq!(*mode, 0o644);
         let commands = host.commands.borrow();
+        // Two commands: make the folder, and then run the helper, read its result and clean up. One push writes it.
+        assert_eq!(commands.len(), 2, "{commands:?}");
         let helper = commands.iter().find(|command| command.contains("home_control.py")).unwrap();
-        assert!(helper.contains("python3"), "{helper}");
-        assert!(helper.ends_with(" set P"), "{helper}");
-        let read = commands.iter().find(|command| command.starts_with("cat ") && command.contains("result-")).unwrap();
-        assert!(read.contains("/tizenforge-root/result-"), "{read}");
+        let python = helper.lines().find(|line| line.starts_with("python3 ")).unwrap();
+        assert!(python.ends_with(" set P"), "{python}");
+        // The run of the helper, the read of its result and the cleanup are one command (one login to the TV).
+        assert_eq!(commands.iter().filter(|command| command.contains("result-")).count(), 1);
+        assert!(helper.contains("/tizenforge-root/result-"), "{helper}");
+        assert!(helper.contains("cat "), "{helper}");
+        assert!(helper.contains("rm -f "), "{helper}");
     }
 
     #[test]
@@ -539,9 +550,10 @@ mod tests {
         assert!(pushes[0].1.ends_with("/sdk_tools/tizenforge-home/home_control.py"), "{}", pushes[0].1);
         let commands = host.commands.borrow();
         let helper = commands.iter().find(|command| command.contains("home_control.py")).unwrap();
-        assert!(helper.ends_with(" set-boot com.samsung.tv.csfs"), "{helper}");
-        let read = commands.iter().find(|command| command.starts_with("cat ") && command.contains("result-")).unwrap();
-        assert!(read.contains("/sdk_tools/tizenforge-home/result-"), "{read}");
+        let python = helper.lines().find(|line| line.starts_with("python3 ")).unwrap();
+        assert!(python.ends_with(" set-boot com.samsung.tv.csfs"), "{python}");
+        assert_eq!(commands.iter().filter(|command| command.contains("result-")).count(), 1);
+        assert!(helper.contains("/sdk_tools/tizenforge-home/result-"), "{helper}");
     }
 
     #[test]
@@ -562,7 +574,9 @@ mod tests {
             let host = MockHost { output, root: true, ..Default::default() };
             offer(&host, "org.example.new", "New", ask).unwrap();
             let commands = host.commands.borrow();
-            commands.iter().any(|command| command.ends_with(" set org.example.new"))
+            commands
+                .iter()
+                .any(|command| command.lines().any(|line| line.starts_with("python3 ") && line.ends_with(" set org.example.new")))
         };
         assert!(offered("com.samsung.home", Some(|_| Ok(true))));
         assert!(!offered("com.samsung.home", Some(|_| Ok(false))) && !offered("com.samsung.home", None));
@@ -570,7 +584,7 @@ mod tests {
         assert!(!offered("org.example.new", Some(never)));
         let host = MockHost { root: false, ..Default::default() };
         offer(&host, "org.example.new", "New", Some(never)).unwrap();
-        assert!(host.commands.borrow().iter().all(|command| !command.contains(" set org.example.new")));
+        assert!(host.commands.borrow().iter().all(|command| !command.lines().any(|line| line.ends_with(" set org.example.new"))));
     }
 
     #[test]
@@ -580,7 +594,11 @@ mod tests {
             let host = MockHost { output, root, ..Default::default() };
             leave(&host, package).map(|()| {
                 let commands = host.commands.borrow();
-                let ran = |command: &str| commands.iter().any(|line| line.ends_with(&format!(" {command} com.samsung.tv.csfs")));
+                let ran = |action: &str| {
+                    commands.iter().any(|script| {
+                        script.lines().any(|line| line.starts_with("python3 ") && line.ends_with(&format!(" {action} com.samsung.tv.csfs")))
+                    })
+                };
                 (ran("set"), ran("set-boot"))
             })
         };

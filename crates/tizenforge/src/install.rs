@@ -632,14 +632,36 @@ fn similar_packages(host: &dyn Host, text: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+fn appinfo_installed(info: &str) -> bool {
+    info.lines().any(|line| line.trim() == "appcmd_exitcode:0")
+}
+
 pub(crate) fn pkgmgr_has(host: &dyn Host, package: &str) -> Result<bool> {
     if !host.has_root()? {
         let info = host.sdb_service(&format!("appcmd:appinfo:{package}"), 60)?;
-        return Ok(info.lines().any(|line| line.trim() == "appcmd_exitcode:0"));
+        return Ok(appinfo_installed(&info));
     }
     let sql = format!("select 1 from package_info where package={}", sql_literal(package));
     let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
     Ok(out.trim() == "1")
+}
+
+/// Returns whether each package in `packages` is installed, in the same order. Without root, one SDB
+/// connection asks for all of them; the answers keep the order of `packages`.
+pub(crate) fn pkgmgr_has_many(host: &dyn Host, packages: &[&str]) -> Result<Vec<bool>> {
+    if packages.is_empty() {
+        return Ok(Vec::new());
+    }
+    if host.has_root()? {
+        let ids: Vec<String> = packages.iter().map(|package| sql_literal(package)).collect();
+        let sql = format!("select package from package_info where package in ({})", ids.join(", "));
+        let out = host.read(&format!("sqlite3 -readonly {PARSER_DB} {}", q(&sql)))?;
+        let have: BTreeSet<&str> = out.lines().map(str::trim).collect();
+        return Ok(packages.iter().map(|package| have.contains(package)).collect());
+    }
+    let names: Vec<String> = packages.iter().map(|package| format!("appcmd:appinfo:{package}")).collect();
+    let answers = host.sdb_services(&names, 60)?;
+    Ok(answers.iter().map(|info| appinfo_installed(info)).collect())
 }
 
 /// The apps of a package from `appcmd_returnstr:<app ID>:<type>:<app ID>:<type>`.
@@ -1282,5 +1304,116 @@ mod tests {
         assert!(was_uninstall(&host, "org.example").unwrap().contains("uninstall completed"));
         let calls: Vec<String> = host.service_calls.borrow().iter().map(|(name, _)| name.clone()).collect();
         assert_eq!(calls[1..], ["shell:0 vd_appuninstall org.example.hidden", "shell:0 vd_appuninstall org.example.ui"]);
+    }
+
+    struct PackageHost {
+        root: bool,
+        services: RefCell<Vec<String>>,
+        batches: RefCell<Vec<Vec<String>>>,
+        scripts: RefCell<Vec<String>>,
+        answers: RefCell<VecDeque<String>>,
+        sqlite: String,
+    }
+
+    impl PackageHost {
+        fn new(root: bool, answers: &[&str], sqlite: &str) -> PackageHost {
+            PackageHost {
+                root,
+                services: RefCell::new(Vec::new()),
+                batches: RefCell::new(Vec::new()),
+                scripts: RefCell::new(Vec::new()),
+                answers: RefCell::new(answers.iter().map(|answer| answer.to_string()).collect()),
+                sqlite: sqlite.to_string(),
+            }
+        }
+    }
+
+    impl Host for PackageHost {
+        fn run(&self, script: &str, _timeout: u64, _check: bool) -> Result<String> {
+            self.scripts.borrow_mut().push(script.to_string());
+            Ok(String::new())
+        }
+
+        fn pull(&self, _remote: &str, _local: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        fn push(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            Ok(())
+        }
+
+        fn push_to_sdk_tmp(&self, _data: &[u8], _remote: &str, _mode: u32) -> Result<()> {
+            Ok(())
+        }
+
+        fn sdb_service(&self, name: &str, _timeout: u64) -> Result<String> {
+            self.services.borrow_mut().push(name.to_string());
+            Ok(self.answers.borrow_mut().pop_front().unwrap_or_default())
+        }
+
+        fn sdb_services(&self, names: &[String], _timeout: u64) -> Result<Vec<String>> {
+            self.batches.borrow_mut().push(names.to_vec());
+            Ok(self.answers.borrow().iter().cloned().collect())
+        }
+
+        fn has_root(&self) -> Result<bool> {
+            Ok(self.root)
+        }
+
+        fn read(&self, script: &str) -> Result<String> {
+            self.scripts.borrow_mut().push(script.to_string());
+            Ok(self.sqlite.clone())
+        }
+
+        fn reachable(&self, _timeout: u64) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn many_packages_are_read_in_one_sdb_batch() {
+        let host = PackageHost::new(false, &["appcmd_exitcode:0\n", "appcmd_exitcode:255\n", "appcmd_exitcode:0\n"], "");
+        let packages = ["org.example.one", "org.example.two", "org.example.three"];
+        assert_eq!(pkgmgr_has_many(&host, &packages).unwrap(), [true, false, true]);
+        assert!(host.services.borrow().is_empty(), "no single service call");
+        assert_eq!(
+            host.batches.borrow().as_slice(),
+            [vec![
+                "appcmd:appinfo:org.example.one".to_string(),
+                "appcmd:appinfo:org.example.two".to_string(),
+                "appcmd:appinfo:org.example.three".to_string(),
+            ]]
+        );
+    }
+
+    #[test]
+    fn a_host_without_batch_services_keeps_one_call_per_package() {
+        let mut host = MockHost::new(&["appcmd_exitcode:0\n", "appcmd_exitcode:255\n"]);
+        host.root = false;
+        assert_eq!(pkgmgr_has_many(&host, &["org.example.one", "org.example.two"]).unwrap(), [true, false]);
+        assert_eq!(
+            host.service_calls.borrow().as_slice(),
+            &[("appcmd:appinfo:org.example.one".to_string(), 60), ("appcmd:appinfo:org.example.two".to_string(), 60)]
+        );
+    }
+
+    #[test]
+    fn with_root_one_query_reads_all_packages() {
+        let host = PackageHost::new(true, &[], "org.example.two\n");
+        assert_eq!(pkgmgr_has_many(&host, &["org.example.one", "org.example.two", "org.example.three"]).unwrap(), [false, true, false]);
+        assert!(host.batches.borrow().is_empty(), "no SDB service with root");
+        let scripts = host.scripts.borrow();
+        assert_eq!(scripts.len(), 1);
+        assert!(scripts[0].contains("select package from package_info where package in"), "{}", scripts[0]);
+        for id in ["org.example.one", "org.example.two", "org.example.three"] {
+            assert!(scripts[0].contains(id), "{}", scripts[0]);
+        }
+    }
+
+    #[test]
+    fn no_packages_read_nothing() {
+        let host = PackageHost::new(false, &[], "");
+        assert!(pkgmgr_has_many(&host, &[]).unwrap().is_empty());
+        assert!(host.services.borrow().is_empty() && host.batches.borrow().is_empty() && host.scripts.borrow().is_empty());
     }
 }
