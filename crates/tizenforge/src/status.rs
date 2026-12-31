@@ -61,10 +61,17 @@ pub fn read(session: &Session) -> Result<Status> {
     let info = if root { tv::read_info(session).unwrap_or_default() } else { Default::default() };
     let mut installed = Vec::new();
     let known = if root { Some(versions(session)?) } else { None };
-    for package in &manifest().packages {
-        let version = known.as_ref().and_then(|known| known.get(&package.id).cloned());
-        let present = if known.is_some() { version.is_some() } else { crate::install::pkgmgr_has(&sdb, &package.id)? };
+    // Without root, one SDB connection reads the state of all packages; one per package would open a new connection for each.
+    let present = match &known {
+        Some(known) => manifest().packages.iter().map(|package| known.contains_key(&package.id)).collect(),
+        None => {
+            let ids: Vec<&str> = manifest().packages.iter().map(|package| package.id.as_str()).collect();
+            crate::install::pkgmgr_has_many(&sdb, &ids)?
+        }
+    };
+    for (package, present) in manifest().packages.iter().zip(present) {
         if present {
+            let version = known.as_ref().and_then(|known| known.get(&package.id).cloned());
             installed.push(Installed { name: package.name.clone(), id: package.id.clone(), version });
         }
     }

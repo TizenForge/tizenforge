@@ -210,6 +210,11 @@ impl Session {
         root::service(&self.host, name, timeout)
     }
 
+    /// Reads the output of named SDB services, all streams over one connection.
+    pub fn sdb_services(&self, names: &[String], timeout: u64) -> Result<Vec<String>> {
+        root::services(&self.host, names, timeout)
+    }
+
     /// Returns whether a command can run in the TV session.
     pub fn has_root(&self) -> Result<bool> {
         if !self.root {
@@ -304,6 +309,10 @@ impl Host for UserSession {
         root::service(&self.host, name, timeout)
     }
 
+    fn sdb_services(&self, names: &[String], timeout: u64) -> Result<Vec<String>> {
+        root::services(&self.host, names, timeout)
+    }
+
     fn has_root(&self) -> Result<bool> {
         Ok(false)
     }
@@ -338,6 +347,10 @@ pub trait Host {
     fn push_to_sdk_tmp(&self, data: &[u8], remote: &str, mode: u32) -> Result<()>;
     /// Reads the output of a named SDB service.
     fn sdb_service(&self, name: &str, timeout: u64) -> Result<String>;
+    /// Reads the output of named SDB services. An SDB host uses one connection for all of them.
+    fn sdb_services(&self, names: &[String], timeout: u64) -> Result<Vec<String>> {
+        names.iter().map(|name| self.sdb_service(name, timeout)).collect()
+    }
     /// Returns whether a command can run in the TV session.
     fn has_root(&self) -> Result<bool>;
     /// Reads the output of a command on the TV through SSH (Root).
@@ -388,6 +401,10 @@ impl Host for Session {
 
     fn sdb_service(&self, name: &str, timeout: u64) -> Result<String> {
         Session::sdb_service(self, name, timeout)
+    }
+
+    fn sdb_services(&self, names: &[String], timeout: u64) -> Result<Vec<String>> {
+        Session::sdb_services(self, names, timeout)
     }
 
     fn has_root(&self) -> Result<bool> {

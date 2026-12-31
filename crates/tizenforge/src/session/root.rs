@@ -347,6 +347,44 @@ pub fn service(host: &str, name: &str, timeout: u64) -> Result<String> {
     })
 }
 
+/// Reads the output of named SDB services, all streams over one connection. The answers keep the order of `names`.
+pub fn services(host: &str, names: &[String], timeout: u64) -> Result<Vec<String>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    // An uninstall reply can be lost after the TV removed the package, so do not repeat it.
+    let attempts = if names.iter().any(|name| name.contains("vd_appuninstall")) { 1 } else { SDB_ATTEMPTS };
+    sdb_operation(host, timeout, attempts, |sdb| {
+        // One connection carries many streams, so the services answer while the others wait.
+        let workers = names.len().min(8);
+        std::thread::scope(|scope| -> Result<Vec<String>> {
+            let threads: Vec<_> = (0..workers)
+                .map(|first| {
+                    scope.spawn(move || -> Vec<(usize, Result<String>)> {
+                        names
+                            .iter()
+                            .enumerate()
+                            .skip(first)
+                            .step_by(workers)
+                            .map(|(index, name)| {
+                                let deadline = Instant::now() + Duration::from_secs(timeout.max(1) + 30);
+                                (index, sdb::read_service(host, sdb, name, deadline))
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            let mut answers: Vec<Option<Result<String>>> = (0..names.len()).map(|_| None).collect();
+            for thread in threads {
+                for (index, answer) in thread.join().expect("a service thread does not panic") {
+                    answers[index] = Some(answer);
+                }
+            }
+            answers.into_iter().map(|answer| answer.expect("each name is read")).collect()
+        })
+    })
+}
+
 const SDB_ATTEMPTS: u32 = 3;
 const SDB_RETRY_DELAY: Duration = Duration::from_millis(400);
 
