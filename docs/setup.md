@@ -6,7 +6,7 @@ The project tested setup on the Samsung S90C with Tizen 7.0 and the firmware `T-
 
 ## Before you start
 
-1. Connect the PC and the TV to the same network. Find the IP address of the PC, for example with `ip -4 addr`.
+1. Connect the PC and the TV to the same network. Find the IP address of the PC, for example with `ip -4 addr`. On an Android phone with Termux, use the Wi-Fi address of the phone; see [Run from an Android phone](termux.md).
 2. On the TV, open Apps. Type `1 2 3 4 5` on the remote. The Developer Mode dialog opens.
 3. Set Developer Mode to On. Enter the IP address of the PC as Host PC IP. Select OK.
 4. Restart the TV. Standby is not a restart: hold the power button of the remote until the logo shows.

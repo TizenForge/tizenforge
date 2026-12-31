@@ -12,7 +12,7 @@ Install an Android app from your Linux PC and open it with your Samsung TV remot
 
 ## Getting started
 
-You need a Linux PC (x86_64 or aarch64) and a Samsung TV with Tizen on the same network. We tested one TV, the Samsung S90C with Tizen 7.0.
+You need a Linux PC (x86_64 or aarch64) and a Samsung TV with Tizen on the same network. You can also run the tool on an Android phone with Termux; see [Run from an Android phone](docs/termux.md). We tested one TV, the Samsung S90C with Tizen 7.0.
 
 Download the tool and make it executable. For an ARM PC, replace `x86_64` with `aarch64`.
 
@@ -72,6 +72,7 @@ For example, `./tizenforge install firewall` asks before using root to enable au
 
 - [Install, run and remove apps](docs/run.md) covers APK, TPK, WGT and named packages. [Logs](docs/logs.md) explains how to inspect a run.
 - [Set up a TV](docs/setup.md) covers optional tools, rollback, teardown and issue reports.
+- [Run from an Android phone](docs/termux.md) covers Termux, the no-root steps and the limits.
 - [TV access](docs/tv-access.md) covers the Home app, remote keys, screenshots, file transfers and power controls.
 - [Environment variables](docs/environment.md) includes `TV_HOST`. [Build and test](docs/build.md) covers development builds.
 
