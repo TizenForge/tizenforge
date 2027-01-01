@@ -95,7 +95,7 @@ impl Finding {
             "Installed" => ("Package database", REPORT),
             "Switch host" => ("Root helper", "Only root can fail because of this. Test it with `tizenforge check --root`"),
             "ELF loader" => ("Rust programs", REPORT),
-            ROOT => ("Root access", RESTART),
+            ROOT => ("Root access", "`tizenforge setup` installs SSH (Root). Restart the TV after the setup, then try again"),
             "TFR1" => ("TFR1 root service", "Run `tizenforge setup` on the Tizen 3 TV"),
             "Probe" => ("Probe app", "Tizen 3 does not use the probe app"),
             name => (name, REPORT),
@@ -152,8 +152,13 @@ pub fn android_works(findings: &[Finding]) -> bool {
 pub fn summary(findings: &[Finding]) -> String {
     let has = |status: Status| findings.iter().any(|finding| finding.status == status);
     if !android_works(findings) {
-        let failed: Vec<&str> =
-            findings.iter().filter(|finding| finding.status == Status::Failed).map(|finding| finding.help().0).collect();
+        // A failed root check does not make a TV unsupported: the setup installs SSH (Root), and `android_works`
+        // above ignores it. The reason line names only the checks that stop TizenForge.
+        let failed: Vec<&str> = findings
+            .iter()
+            .filter(|finding| finding.status == Status::Failed && finding.name != ROOT)
+            .map(|finding| finding.help().0)
+            .collect();
         if findings.iter().any(|finding| finding.status == Status::Failed && finding.name == "Commands") {
             return "Not checked: the TV did not return the output of a test command.".into();
         }
@@ -504,10 +509,19 @@ fn run_for(host: &dyn Host, android: bool, root_requested: bool, use_probe: bool
     }
 }
 
-fn root_sdb_finding(root_requested: bool, root_error: Option<Error>) -> Finding {
+/// The package with SSH (Root). The setup installs it.
+const SSH_ROOT: &str = "io.github.tizenforge.sshd.root";
+
+fn root_sdb_finding(root_requested: bool, root_error: Option<Error>, ssh_root: Option<bool>) -> Finding {
     match root_error {
         Some(error) if root_requested => Finding::new(ROOT, Status::Failed, error.to_string()),
         Some(error) => Finding::new(ROOT, Status::Warning, error.to_string()),
+        // A TV without the package cannot log in: `tizenforge setup` installs it. Later runs test the login.
+        None if root_requested && ssh_root == Some(false) => Finding::new(
+            ROOT,
+            Status::Failed,
+            "SSH (Root) is not installed. `tizenforge setup` installs it, and before that this check cannot pass",
+        ),
         None if root_requested => Finding::new(ROOT, Status::Failed, "SSH (Root) did not log in"),
         None => Finding::new(ROOT, Status::NotChecked, "add --root to test it. Android apps do not need it"),
     }
@@ -523,9 +537,11 @@ fn run_sdb_findings(host: &dyn Host, android: bool, root_requested: bool, root_e
     if findings[0].status == Status::Failed {
         return findings;
     }
+    // Tell a TV that the setup has not installed SSH (Root) yet from one whose SSH (Root) does not log in.
+    let ssh_root = if root_requested && root_error.is_none() { crate::install::pkgmgr_has(host, SSH_ROOT).ok() } else { None };
     if !use_probe {
         findings.push(installer(host));
-        findings.push(root_sdb_finding(root_requested, root_error));
+        findings.push(root_sdb_finding(root_requested, root_error, ssh_root));
         return findings;
     }
     findings.push(upload_sdb(host));
@@ -547,7 +563,7 @@ fn run_sdb_findings(host: &dyn Host, android: bool, root_requested: bool, root_e
         "SDB cannot read the package database; test with `tizenforge check --root`",
     ));
     findings.push(Finding::new("Switch host", Status::NotChecked, "only needed with root; test it with `tizenforge check --root`"));
-    findings.push(root_sdb_finding(root_requested, root_error));
+    findings.push(root_sdb_finding(root_requested, root_error, ssh_root));
     findings
 }
 
@@ -1073,6 +1089,23 @@ mod tests {
         assert!(require(&findings).is_err());
         findings.push(Finding::new("Space", Status::Failed, ""));
         assert!(summary(&findings).starts_with("Not supported"));
+    }
+
+    #[test]
+    fn root_access_names_a_missing_install_and_keeps_the_summary_of_the_other_checks() {
+        let missing = root_sdb_finding(true, None, Some(false));
+        assert_eq!(missing.status, Status::Failed);
+        assert!(missing.text.contains("SSH (Root) is not installed"), "{}", missing.text);
+        assert!(missing.help().1.contains("tizenforge setup"), "{:?}", missing.help());
+        assert_eq!(root_sdb_finding(true, None, Some(true)).text, "SSH (Root) did not log in");
+        assert_eq!(root_sdb_finding(true, None, None).text, "SSH (Root) did not log in");
+        assert_eq!(root_sdb_finding(false, None, None).status, Status::NotChecked);
+        let findings = vec![
+            Finding::new("Space", Status::Failed, "80 MB are free, and 200 MB are necessary"),
+            root_sdb_finding(true, None, Some(false)),
+        ];
+        let text = summary(&findings);
+        assert_eq!(text, "Not supported: TizenForge does not work on this TV. Failed: Free space.");
     }
 
     #[test]
