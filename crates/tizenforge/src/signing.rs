@@ -32,7 +32,7 @@ fn open_store(data: &[u8], password: &str) -> Result<KeyStore> {
     match crate::ber::to_der(data) {
         Ok(der) if der != data => KeyStore::from_pkcs12(&der, password, Pkcs12ImportPolicy::default()).map_err(|error| {
             Error::message(format!(
-                "the signing key is not a valid PKCS #12 file: {error} (after converting the outer BER framing to DER; a file that still fails can be re-exported as DER with openssl pkcs12 -export)"
+                "the signing key could not be opened: {error} (after converting the outer BER framing to DER; if the file is still rejected, re-export it as DER with openssl pkcs12 -export)"
             ))
         }),
         _ => Err(Error::message(format!("the signing key is not a valid PKCS #12 file: {error}"))),
