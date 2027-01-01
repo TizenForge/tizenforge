@@ -12,8 +12,7 @@ const DISTRIBUTOR_PASSWORD: &str = "tizenpkcs12passfordsigner";
 
 /// Loads an RSA key and its certificates from PKCS #12 bytes. The first certificate is the certificate of the key.
 fn load_key(data: &[u8], password: &str) -> Result<RsaKey> {
-    let store = KeyStore::from_pkcs12(data, password, Pkcs12ImportPolicy::default())
-        .map_err(|error| Error::message(format!("the signing key is not a valid PKCS #12 file: {error}")))?;
+    let store = open_store(data, password)?;
     let (_, chain) = store.private_key_chain().ok_or_else(|| Error::message("the PKCS #12 file has no private key"))?;
     let certificates: Vec<Vec<u8>> = chain.certs().iter().map(|certificate| certificate.as_der().to_vec()).collect();
     if certificates.is_empty() {
@@ -21,6 +20,23 @@ fn load_key(data: &[u8], password: &str) -> Result<RsaKey> {
     }
     RsaKey::from_pkcs8(chain.key().as_der(), certificates)
         .map_err(|error| Error::message(format!("the signing key is not usable: {error}")))
+}
+
+/// Opens a keystore. Some tools export PKCS #12 files with BER indefinite lengths, which p12-keystore does not read, so
+/// the framing is converted to DER and the file is tried again.
+fn open_store(data: &[u8], password: &str) -> Result<KeyStore> {
+    let error = match KeyStore::from_pkcs12(data, password, Pkcs12ImportPolicy::default()) {
+        Ok(store) => return Ok(store),
+        Err(error) => error,
+    };
+    match crate::ber::to_der(data) {
+        Ok(der) if der != data => KeyStore::from_pkcs12(&der, password, Pkcs12ImportPolicy::default()).map_err(|error| {
+            Error::message(format!(
+                "the signing key could not be opened: {error} (after converting the outer BER framing to DER; if the file is still rejected, re-export it as DER with openssl pkcs12 -export)"
+            ))
+        }),
+        _ => Err(Error::message(format!("the signing key is not a valid PKCS #12 file: {error}"))),
+    }
 }
 
 fn key_from_dir(dir: &Path, role: &str) -> Result<RsaKey> {
